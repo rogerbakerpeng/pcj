@@ -318,8 +318,9 @@ def main_pick_env():
         print("      以后有了本地环境，再在本地验证一遍，把不同的地方登记到 pages/环境差异.md。")
     else:
         print("结论：两个环境都不可用。请先提供其中一个：")
-        print("      优先本地开发环境——启动本地工程，在 project.yaml 取消 local 一节的注释并填写地址和账号；")
-        print("      没有本地环境时——在 project.yaml 的 test 一节填写测试环境地址和一个账号（密码用环境变量）。")
+        print("      在 初始化配置.txt 中填写（没有这个文件就先执行 python tools/init_config.py 生成），填好后执行 python tools/init_config.py：")
+        print("      优先本地开发环境——启动本地工程，填「本地开发环境」一节的地址和账号；")
+        print("      没有本地环境时——填「测试环境」一节的地址和一个账号。")
     return 0 if chosen else 1
 
 
