@@ -29,23 +29,42 @@ def noticed_section(login_as, db, env):
 
 
 @pytest.fixture(scope="session")
-def section_at(login_as, db, env):
+def dataset_store(env):
+    """造好的数据跨轮复用（common/datasets.py）：dataset_store.get(名称, build=..., valid=...)。"""
+    from common.datasets import DatasetStore
+    return DatasetStore(env.get("_name", "local"))
+
+
+@pytest.fixture(scope="session")
+def section_at(request, login_as, db, env, dataset_store):
     """返回函数 section_at("<阶段>", shared=True) -> 造到该阶段的标段（阶段见 flows/project_flow.py 的 STAGES）。
 
-    shared=True（默认）：整次运行同一阶段只造一份，**只读**的用例共用，长链路不用每条用例重走
-    shared=False：新造一份，给会改变状态的用例用（如测定标、测撤回）
+    shared=True（默认）：**跨轮复用**——第一轮造好后记下来，之后每轮先检查还有效（ProjectFlow.still_valid）就直接用，
+        不再重走页面链路；只读的用例共用这一份
+    shared=False：给会改变状态的用例（提交、审核、撤回）单独一份：优先用 ProjectFlow.clone 从共用那份复制，
+        没实现 clone 才重新造
         def test_中标公示(section_at):
             ctx = section_at("已定标")
+    强制重造：ZTB_FRESH_DATA=all（run_req.py --fresh-data）
     """
     from flows.project_flow import ProjectFlow
-    cache = {}
+
+    def _flow():
+        page_as = lambda role, **kw: request.getfixturevalue("flow_page_as")(role, **kw)  # noqa: E731 用到页面时才启动浏览器
+        return ProjectFlow(login_as, db, env, page_as=page_as)
+
+    def _shared(stage):
+        flow = _flow()
+        return dataset_store.get(stage, build=lambda: flow.reach(stage, sample_files=normal_bid_files()),
+                                 valid=flow.still_valid)
 
     def _get(stage, shared=True):
-        if shared and stage in cache:
-            return cache[stage]
-        ctx = ProjectFlow(login_as, db, env).reach(stage, sample_files=normal_bid_files())
         if shared:
-            cache[stage] = ctx
-        return ctx
+            return _shared(stage)
+        flow = _flow()
+        try:
+            return flow.clone(_shared(stage))
+        except NotImplementedError:
+            return flow.reach(stage, sample_files=normal_bid_files())
 
     return _get

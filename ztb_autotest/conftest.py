@@ -32,6 +32,8 @@ def pytest_addoption(parser):
     parser.addoption("--req", default=None, help="只运行指定需求，对应 @pytest.mark.req(\"<需求目录名>\")")
     parser.addoption("--check-only", action="store_true", default=False,
                      help="只做环境预检（本次用例需要的配置是否齐全），不运行用例")
+    parser.addoption("--cleanup", action="store_true", default=False,
+                     help="运行结束后按 AUTO_ 前缀清理自动化数据。自测过程中不加，造好的数据留给下一轮复用；出报告后再清理")
 
 
 def _stop(kind, message, returncode=4):
@@ -41,6 +43,7 @@ def _stop(kind, message, returncode=4):
 def pytest_sessionstart(session):
     """开跑前只确认环境存在；具体配置在收集完用例后按需检查。"""
     config = session.config
+    pytest._ztb_running = True   # 供 common.probe 判断：pytest 里不要另起浏览器
     if config.getoption("collectonly", False):
         return
     env_name = config.getoption("--env")
@@ -168,12 +171,29 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """运行中才发现缺配置（如某个角色的账号没填）：立即停止整次运行，并说明缺什么。"""
+    """1. 运行中才发现缺配置（如某个角色的账号没填）：立即停止整次运行，并说明缺什么。
+    2. 界面用例失败：自动保存现场（截图、页面结构、可见弹窗和遮罩、分页、接口请求、控制台错误）到 .runtime/failures/。"""
     outcome = yield
     if call.excinfo is not None and call.excinfo.errisinstance(EnvNotConfigured):
         outcome.get_result()
         item.session.shouldstop = (f"[环境未配置] {item.nodeid} 需要配置：{call.excinfo.value}。"
                                    f"请在 project.yaml 中填写或设置对应环境变量后再运行；不要修改用例，不要反复重跑。")
+        return
+    report = outcome.get_result()
+    if report.failed and call.when in ("setup", "call"):
+        pages = list(getattr(item, "_ztb_pages", []))
+        funcargs = getattr(item, "funcargs", {}) or {}
+        if funcargs.get("page") is not None and funcargs["page"] not in pages:
+            pages.append(funcargs["page"])
+        if pages:
+            try:
+                from common import evidence
+                path = evidence.capture(item.nodeid, pages, str(call.excinfo.value) if call.excinfo else "")
+                if path:
+                    report.user_properties.append(("evidence", path))
+                    report.sections.append(("现场证据", f"截图、页面结构、请求记录：{path}（先看证据再判断原因）"))
+            except Exception:  # noqa: BLE001  取证失败不影响用例结果
+                pass
 
 
 def pytest_terminal_summary(terminalreporter):
@@ -231,9 +251,12 @@ def login_as(env):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def cleanup_auto_data(env):
-    """会话结束后按 AUTO_ 前缀清理自动化数据：仅当本次运行用到了数据库、开启清理、且环境不是只读时。"""
+def cleanup_auto_data(request, env):
+    """按 AUTO_ 前缀清理自动化数据：只在加了 --cleanup 时（run_req.py --cleanup 会加），且开启清理、环境不是只读。
+    自测过程中默认不清理：造好的数据留给下一轮复用（common/datasets.py），否则每轮都要重造。"""
     yield
+    if not request.config.getoption("--cleanup"):
+        return
     database = _DB_STATE["instance"]
     if database is not None and env.get("cleanup", True) and not env.get("readonly", False):
         from db.cleanup import cleanup_by_prefix

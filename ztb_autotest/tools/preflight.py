@@ -11,6 +11,9 @@
   6. 用例脚本：能否收集到本需求的用例，标签是否齐全
   7. 样本库：还有多少样本待提供（仅提示）
   8. 造数能力：账号池和前置流程造数是否已登记（仅提示）
+  9. 造数冒烟（加 --stages 时）：本需求要用的流程阶段实际造一次，造出来的数据记进缓存，跑用例时直接复用
+
+    python tools/preflight.py --env local --req <需求目录名> --stages 已开标,已定标
 
 另：python tools/preflight.py --common    只看页面通用方法是否已学习（需求开始前用）
     python tools/preflight.py --pick-env  判断「学习页面通用方法」该用哪个环境（优先本地，没有再用测试环境），并列出缺什么。
@@ -21,6 +24,7 @@
 import argparse
 import os
 import subprocess
+import time
 import sys
 import urllib.error
 import urllib.request
@@ -264,6 +268,27 @@ def check_data():
         record(None, "仅提示", "flows/造数能力.md 还没有登记：前置数据和账号会反复向人要，建议先做项目接入的「账号池和造数主流程」")
 
 
+def check_data_smoke(env_name, stages):
+    print("9. 造数冒烟")
+    env = {**os.environ, "ZTB_SMOKE_STAGES": stages, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    started = time.time()
+    p = subprocess.run([sys.executable, "-m", "pytest", "tools/data_smoke.py", "--env", env_name, "-q", "-s",
+                        "-p", "no:cacheprovider", "--tb=line"], cwd=ROOT, env=env, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    lines = (p.stdout + p.stderr).splitlines()
+    for ln in lines:
+        if "[造数冒烟]" in ln or "[数据集]" in ln:
+            print("      " + ln.strip())
+    if p.returncode == 0:
+        record(True, "要用的阶段都造得出来", f"{stages}（{time.time() - started:.0f} 秒，数据已记入缓存，跑用例时复用）")
+    else:
+        fail = [ln.strip(" !").replace("_pytest.outcomes.Exit: ", "") for ln in lines
+                if "环境未配置" in ln or "Error" in ln or "assert" in ln or "FAILED" in ln][:4]
+        record(False, "有阶段造不出来", " | ".join(fail)[:400],
+               "这是造数链的问题：停下来汇报，作为单独的任务修好造数链（flows/），不要带着它进入用例的自测循环；"
+               "现场证据在 .runtime/failures/")
+
+
 def _reachable(url):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=8):
@@ -331,6 +356,8 @@ def main():
     ap.add_argument("--pick-env", action="store_true",
                     help="只判断学习页面通用方法该用哪个环境（优先 local，没有再用 test），并列出缺什么")
     ap.add_argument("--common", action="store_true", help="只检查页面通用方法是否已在项目接入时学习")
+    ap.add_argument("--stages", default=None,
+                    help="造数冒烟：逗号分隔的阶段名（flows/project_flow.py 的 STAGES），实际造一次并记入数据集缓存")
     a = ap.parse_args()
     if a.common:
         return main_common()
@@ -359,6 +386,8 @@ def main():
         check_collect(a.req)
         check_samples()
         check_data()
+        if a.stages:
+            check_data_smoke(a.env, a.stages)
 
     bad = [r for r in RESULTS if r[0] is False]
     print()

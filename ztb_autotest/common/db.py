@@ -56,3 +56,74 @@ class DB:
 
     def close(self):
         self.engine.dispose()
+
+
+# ---------------- 命令行：AI 临时查库统一走这里 ----------------
+# 不要自己写 pymysql / sqlalchemy 连库，也不要把连接串、口令写进命令：
+#   python -m common.db --env local "SELECT rowguid, projectname FROM cg_xxx WHERE projectname LIKE 'AUTO_%'"
+#   python -m common.db --env local --write "UPDATE cg_xxx SET status = 2 WHERE rowguid = 'xxx'"
+# 口令从 .env / 环境变量读取，不会打印；写操作同样受写保护约束（只读环境、改表结构、无 WHERE 都会被拦截）。
+
+def _main(argv=None):
+    import argparse
+    import os
+    import sys
+    ap = argparse.ArgumentParser(prog="python -m common.db", description="按 project.yaml 的配置查库（不打印连接串和口令）")
+    ap.add_argument("sql", help="要执行的 SQL")
+    ap.add_argument("--env", default=os.getenv("ZTB_ENV", "local"))
+    ap.add_argument("--write", action="store_true", help="执行写操作（默认只允许查询）；只读环境会被拦截")
+    ap.add_argument("--limit", type=int, default=50, help="最多显示的行数，默认 50")
+    a = ap.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    from common.config import EnvNotConfigured, get_env, load_project, require
+    try:
+        env = get_env(load_project(), a.env)
+    except KeyError as e:
+        print(str(e).strip('"'))
+        return 2
+    if not env.get("db"):
+        print(f"环境 {a.env} 没有配置数据库（测试环境一般不连库）。")
+        return 2
+    try:
+        database = DB(require(env, "db.url"), readonly=bool(env.get("readonly", False)))
+    except EnvNotConfigured as e:
+        print(f"数据库配置不全：{e}")
+        return 2
+    sql = a.sql.strip().rstrip(";")
+    is_query = sql.split(None, 1)[0].lower() in ("select", "show", "desc", "describe", "explain", "with")
+    try:
+        if not is_query:
+            if not a.write:
+                print("这不是查询语句。确实要写，加 --write（只动 AUTO_ 数据，遵守数据安全规则）。")
+                return 2
+            n = database.execute(sql)
+            print(f"影响 {n} 行")
+            return 0
+        rows = database.query(sql)
+    except WriteBlocked as e:
+        print(f"[被写保护拦截] {e}")
+        return 3
+    except Exception as e:  # noqa: BLE001
+        print(f"执行失败：{type(e).__name__}: {str(e).splitlines()[0][:300]}")
+        return 1
+    finally:
+        database.close()
+    if not rows:
+        print("（无结果）")
+        return 0
+    cols = list(rows[0].keys())
+    print(" | ".join(cols))
+    for r in rows[:a.limit]:
+        print(" | ".join(("" if r[c] is None else str(r[c]))[:60] for c in cols))
+    if len(rows) > a.limit:
+        print(f"……共 {len(rows)} 行，只显示前 {a.limit} 行（--limit 调整）")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _sys.exit(_main())

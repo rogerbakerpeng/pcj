@@ -31,6 +31,9 @@ def pytest_runtest_logreport(report):
     elif report.failed:
         item["outcome"] = "failed" if report.when == "call" else "error"
         item["detail"] = _short(report)
+        ev = dict(getattr(report, "user_properties", []) or []).get("evidence")
+        if ev:
+            item["evidence"] = ev
     elif report.passed and report.when == "call" and hasattr(report, "wasxfail"):
         item["outcome"] = "xpassed"
 

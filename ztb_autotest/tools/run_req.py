@@ -6,12 +6,19 @@
     python tools/run_req.py --req <需求目录名> --classify "018=c:预期与新设计不符，待交付确认"
     python tools/run_req.py --req <需求目录名> --env local --all        最终全量（含已定性的），出报告前跑一次
     python tools/run_req.py --req <需求目录名> --status                 查看当前进度，不运行
+    python tools/run_req.py --req <需求目录名> --env local --failed --fresh-data 已定标   重造指定数据集再跑（默认复用上一轮造好的）
+    python tools/run_req.py --req <需求目录名> --env local --force-case "013" --reason "已找到根因：……"   连续失败 3 轮后确需再跑
+    python tools/run_req.py --req <需求目录名> --env local --cleanup    出报告后清理 AUTO_ 数据和数据集缓存
 
 做了什么：
   - 完整输出写入日志文件，屏幕只给摘要：每条失败用例的断言信息和位置。不需要再用 tail / grep 截取，也不需要重跑看详情
   - 记录每条用例连续失败的轮数；达到 3 轮标「停止修复」，应停下来汇报
   - 已定性的用例（c 预期待确认 / d 环境问题）后续默认不再运行，避免反复重跑已知失败
   - 因当前环境不提供外部依赖而跳过的用例单独列出，不算失败
+  - **三轮即停是强制的**：连续失败 3 轮的用例，--failed / -k / 普通运行都不再执行；确需再跑必须 --force-case 并写明 --reason（记入进度）
+  - 造好的数据默认跨轮复用（common/datasets.py），不清理；--fresh-data 才重造
+  - 同一需求同时只能有一次运行；运行期间改了代码会提示「本轮结果可能基于旧代码」
+  - 界面用例失败时给出现场证据目录（截图、页面结构、请求记录），先看证据再判断原因
 
 定性类别：c = 预期可能有误或需求未覆盖（待交付确认）；d = 环境问题；ok = 取消定性
 """
@@ -113,6 +120,8 @@ def _summary(state, last=None, log=None, stop=""):
             t = tests[n]
             flag = "  ← 已连续失败 %d 轮：停止修复，停下来汇报" % t["rounds"] if t.get("rounds", 0) >= MAX_ROUNDS else ""
             print(f"  {BAD_MARK} {_name(n)}（第 {t.get('rounds', 1)} 轮）{flag}\n      {t.get('detail', '')}")
+            if t.get("evidence"):
+                print(f"      现场：{t['evidence']}（截图、页面结构、可见弹窗和遮罩、分页、请求记录）")
     if classified:
         print(f"\n已定性 {len(classified)} 条（默认不再重跑，写进自测报告）：")
         for n in classified:
@@ -132,6 +141,41 @@ def _summary(state, last=None, log=None, stop=""):
     return open_fail
 
 
+CODE_DIRS = ("pages", "flows", "api", "ws", "testcases", "fixtures", "common", "mocks")
+
+
+def _code_mtime():
+    latest = 0.0
+    for name in CODE_DIRS:
+        for p in (ROOT / name).rglob("*.py"):
+            try:
+                latest = max(latest, p.stat().st_mtime)
+            except OSError:
+                pass
+    return latest
+
+
+def _cleanup(env_name):
+    """出报告后清理：按 AUTO_ 前缀删本环境自动化数据，并清空数据集缓存。"""
+    sys.path.insert(0, str(ROOT))
+    from common.config import get_env, load_project, require
+    from common.datasets import DatasetStore
+    env = get_env(load_project(), env_name)
+    if env.get("readonly"):
+        print(f"环境 {env_name} 是只读的，不清理。")
+        return 0
+    if env.get("db") and env.get("cleanup", True):
+        from common.db import DB
+        from db.cleanup import cleanup_by_prefix
+        database = DB(require(env, "db.url"))
+        cleanup_by_prefix(database, env.get("data_prefix", "AUTO_"))
+        database.close()
+        print(f"已按前缀 {env.get('data_prefix', 'AUTO_')} 清理环境 {env_name} 的自动化数据。")
+    DatasetStore(env_name).invalidate()
+    print("已清空数据集缓存，下次运行会重新造数。")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="需求自测运行器", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("--req", required=True, help="需求目录名（requirements/ 下的目录名）")
@@ -142,11 +186,21 @@ def main():
     ap.add_argument("--module", default=None, help="改为按模块回归（pytest --module），不记入本需求进度")
     ap.add_argument("--classify", action="append", default=[], help='定性："<关键字>=c:原因"')
     ap.add_argument("--status", action="store_true", help="只显示进度")
+    ap.add_argument("--fresh-data", nargs="?", const="all", default=None, metavar="名称",
+                    help="重造数据集：不带值重造全部，或写数据集名称（逗号分隔）；默认复用上一轮造好的")
+    ap.add_argument("--force-case", default=None, help="连续失败 3 轮后仍要再跑的用例关键字（必须同时给 --reason）")
+    ap.add_argument("--reason", default=None, help="--force-case 的理由：已找到的根因和这次的改法")
+    ap.add_argument("--force-run", action="store_true", help="上一次运行异常中断、留下运行锁时使用")
+    ap.add_argument("--cleanup", action="store_true", help="清理本环境的 AUTO_ 数据和数据集缓存（出报告后执行）")
     ap.add_argument("pytest_args", nargs="*", help="透传给 pytest 的其他参数，写在 -- 之后")
     a = ap.parse_args()
 
     d = _state_dir(a.req if not a.module else f"module_{a.module}")
     state = _load(d)
+    if a.cleanup:
+        return _cleanup(a.env)
+    if a.force_case and not a.reason:
+        sys.exit("--force-case 必须同时给 --reason，写明已找到的根因和这次的改法（会记入进度）。")
     for spec in a.classify:
         _classify(state, spec)
     if a.classify:
@@ -158,13 +212,32 @@ def main():
     cmd = [sys.executable, "-m", "pytest", "-p", "tools.req_plugin", "--env", a.env, "-q", "--tb=short", "-rs"]
     cmd += ["--module", a.module] if a.module else ["--req", a.req]
     tests = state["tests"]
+    # 三轮即停（强制）：连续失败 3 轮的用例不再执行，除非 --force-case 并写明理由
+    stopped = [n for n, t in tests.items() if t.get("rounds", 0) >= MAX_ROUNDS and not t.get("class")]
+    forced = [n for n in stopped if a.force_case and a.force_case in n]
+    for n in forced:
+        tests[n].setdefault("forced", []).append(f"第 {state['runs'] + 1} 次运行：{a.reason}")
+        print(f"强制再跑 {_name(n)}（已连续失败 {tests[n]['rounds']} 轮），理由：{a.reason}")
+    blocked = [n for n in stopped if n not in forced and not a.all]
     if a.failed:
-        targets = [n for n, t in tests.items() if t.get("outcome") in ("failed", "error") and not t.get("class")]
+        targets = [n for n, t in tests.items() if t.get("outcome") in ("failed", "error") and not t.get("class")
+                   and n not in blocked]
         if not targets:
+            if blocked:
+                print(f"剩下的失败用例都已连续失败 {MAX_ROUNDS} 轮，不再自动重跑：")
+                for n in blocked:
+                    print(f"  {BAD_MARK} {_name(n)}：{tests[n].get('detail', '')}")
+                print("请停下来汇报：写明每条的现象、已排除的原因和现场证据；"
+                      "确实找到了新的根因再用 --force-case 加 --reason 跑一次。")
+                return 3
             print("没有需要重跑的失败用例。")
             _summary(state)
             return 0
         cmd += targets
+    for n in blocked:
+        cmd += ["--deselect", n]
+    if blocked:
+        print(f"已跳过连续失败 {MAX_ROUNDS} 轮的用例 {len(blocked)} 条（三轮即停）：" + "、".join(_name(n) for n in blocked))
     if not a.all:
         for n, t in tests.items():
             if t.get("class"):
@@ -173,15 +246,36 @@ def main():
         cmd += ["-k", a.keyword]
     cmd += a.pytest_args
 
+    lock = d / "running.json"
+    if lock.exists() and not a.force_run:
+        try:
+            info = json.loads(lock.read_text(encoding="utf-8"))
+        except ValueError:
+            info = {}
+        if time.time() - info.get("start", 0) < 6 * 3600:
+            print(f"本需求已有一次运行在进行（第 {info.get('run')} 次，{info.get('started')} 开始）。"
+                  "等它结束再运行，运行期间不要改代码；如果上次是异常中断，加 --force-run。")
+            return 5
     state["runs"] += 1
+    lock.write_text(json.dumps({"run": state["runs"], "start": time.time(),
+                                "started": time.strftime("%H:%M:%S")}), encoding="utf-8")
+    code_before = _code_mtime()
     log = d / f"run_{state['runs']:02d}.log"
     result_file = d / "last_result.json"
     result_file.unlink(missing_ok=True)
     env = {**os.environ, "ZTB_RESULT_FILE": str(result_file), "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    if a.fresh_data:
+        env["ZTB_FRESH_DATA"] = a.fresh_data
     started = time.time()
-    with open(log, "w", encoding="utf-8", errors="replace") as f:
-        proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
+    try:
+        with open(log, "w", encoding="utf-8", errors="replace") as f:
+            proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
+    finally:
+        lock.unlink(missing_ok=True)
     took = time.time() - started
+    if _code_mtime() > code_before:
+        print("注意：本轮运行期间有代码被修改（pages/、flows/、testcases/ 等），本轮结果可能基于旧代码，以下一轮为准。"
+              "以后先等运行结束再改代码。")
 
     if not result_file.exists():
         # 没有产生结果：通常是预检不通过（环境未配置、缺少标签、没有用例），把 pytest 的结论原样给出

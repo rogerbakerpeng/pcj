@@ -36,7 +36,9 @@ STAGES = [
 
 
 class ProjectFlow:
-    def __init__(self, login_as, db, env):
+    def __init__(self, login_as, db, env, page_as=None):
+        """page_as(role) -> 已登录页面，页面造数用它；不要在流程里自己启动 Playwright。"""
+        self.page_as = page_as
         self.login_as = login_as
         self.db = db
         self.prefix = env.get("data_prefix", "AUTO_")
@@ -110,3 +112,18 @@ class ProjectFlow:
         """已定标。本系统的步骤，走业务接口（定标、中标候选人公示等按本项目流程）。"""
         ctx = self.receive_eval_result(sample_files, ctx)
         raise NotImplementedError("TODO：按本项目的定标流程补全，并在 flows/造数能力.md 登记")
+
+    # ---------------- 跨轮复用与复制（common/datasets.py） ----------------
+
+    def still_valid(self, ctx):
+        """复用上一轮造的数据前检查它还在、状态还对。返回 False 就会重造。
+        TODO：按本项目的表补全，例如查标段还在、状态仍是目标阶段：
+            row = self.db.query_one("SELECT status FROM <标段表> WHERE id = :i", i=ctx.section_id)
+            return row is not None and row["status"] == <目标状态>
+        没补全前只检查有标识。"""
+        return bool(getattr(ctx, "section_id", "") or getattr(ctx, "plan_id", ""))
+
+    def clone(self, ctx):
+        """给会改状态的用例复制一份（比重走页面快得多）。用 common.datasets.clone_rows 按主表→子表复制，
+        返回新的 SectionContext。没实现时 section_at(shared=False) 会退回重新造数。"""
+        raise NotImplementedError
