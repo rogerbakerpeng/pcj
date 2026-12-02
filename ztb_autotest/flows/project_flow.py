@@ -42,6 +42,7 @@ class ProjectFlow:
         self.page_as = page_as
         self.login_as = login_as
         self.db = db
+        self.env = env
         self.prefix = env.get("data_prefix", "AUTO_")
 
     def _name(self, label):

@@ -55,7 +55,7 @@
   "fixtures/trade_fixtures.py": "5cc2ccc37a2298af33e8618c0b947d57dc8b764bb98fef2ccfff3e570183c929",
   "fixtures/ui_fixtures.py": "4b02601557430994bc49c4f9bd30900050f33e976decd162f7ff6f5c19639f37",
   "flows/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "flows/project_flow.py": "323ee4f02a2942a1ba036995d68925eab1b627374a6666912a09410f590b960b",
+  "flows/project_flow.py": "b00739a5a083a3d4162101e29bd6ac161a93d5e40866518f900a6a7af29a5107",
   "flows/造数能力.md": "8c18922377dba9eb68e198addc8614e95d5c43489099c6330e6ac08049b7d314",
   "framework.yaml": "1da50d295f83b305b5f85d21d6d3394030b38fc0815a4211aef078fdbb9b7795",
   "mocks/README.md": "3540fa7d7022ef4e5d1291129f7f9ca1866f50bd86bb523a4f4ae7c8ceef93cc",
