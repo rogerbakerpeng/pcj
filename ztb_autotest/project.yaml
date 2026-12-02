@@ -48,7 +48,9 @@ code_knowledge:
 #       manual 只能人工验证（如 NTKO 等浏览器控件）
 #       none   本环境不提供，相关用例自动跳过并标注「转其他环境执行」
 #     依赖为 mock / real 时，其地址配置在 <依赖>_mock / <依赖>_real 一节，如 eval_mock、eval_real
-#   - readonly: true  数据库只读、结束后不清理。多人共用的环境必须开启
+#   - readonly: true  数据库只读、不清理、不改不删已有数据。多人共用的环境必须开启
+#   - create_data: 能否在本环境通过页面或业务接口新建 AUTO_ 数据（造数）。默认 true；readonly 不影响它
+#       测试环境也要造数：走页面造，不写库；只有明确不允许新建数据的环境（如生产演示环境）才写 false
 #   - ui：本环境界面上与默认做法不同的地方（默认做法＝开发环境）。页面通用方法按这里的声明分支，
 #     如测试环境接了统一登录写 login: sso。每处差异同时登记在 pages/环境差异.md
 #   - 学习页面通用方法优先用 local；没有本地环境时用 test，所以 test 的地址和至少一个账号要填
@@ -117,7 +119,8 @@ envs:
       # person_l2:     {username: TODO, password: TODO}
     data_prefix: AUTO_
     cleanup: false
-    readonly: true                 # 共用环境：只查不改，用专用测试项目触发业务后核对数据
+    readonly: true                 # 共用环境：不写库、不清理、不改不删已有数据
+    create_data: true              # 但可以走页面新建自己的 AUTO_ 数据（造数）；页面走不通的阶段用 test_data 登记的专用数据
 
   # ---------- 联调环境：真实评标系统 + 工具生成文件（需要时填写）----------
   uat:

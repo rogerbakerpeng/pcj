@@ -7,7 +7,8 @@ project.yaml
     source_repos  被测系统源码路径（只读），相对路径相对 ztb_autotest 根目录
     envs          各环境配置（local / test / uat ...），其中：
         deps      本环境对外部系统的提供方式：mock / real / manual / none（对应 @pytest.mark.needs）
-        readonly  true 时数据库只读、不清理（共用的测试环境、联调环境建议开启）
+        readonly  true 时数据库只读、不清理、不改已有数据（共用的测试环境、联调环境建议开启）；不影响走页面新建 AUTO_ 数据
+        create_data  能否走页面或业务接口新建 AUTO_ 数据，默认 true
 
 环境变量：envs 下任何字符串都可以写 ${变量名}，运行时从环境变量取值，口令不要写进 project.yaml。
 口令也可以放在根目录的 .env 文件（每行 变量名=值，已在 .gitignore 中，不提交、不外传）；系统环境变量优先于 .env。

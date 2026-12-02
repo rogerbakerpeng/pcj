@@ -36,7 +36,7 @@ def dataset_store(env):
 
 
 @pytest.fixture(scope="session")
-def section_at(request, login_as, db, env, dataset_store):
+def section_at(request, login_as, env, dataset_store):
     """返回函数 section_at("<阶段>", shared=True) -> 造到该阶段的标段（阶段见 flows/project_flow.py 的 STAGES）。
 
     shared=True（默认）：**跨轮复用**——第一轮造好后记下来，之后每轮先检查还有效（ProjectFlow.still_valid）就直接用，
@@ -46,12 +46,18 @@ def section_at(request, login_as, db, env, dataset_store):
         def test_中标公示(section_at):
             ctx = section_at("已定标")
     强制重造：ZTB_FRESH_DATA=all（run_req.py --fresh-data）
+
+    测试环境也能用：没有数据库时 db 为 None，流程只走页面和接口（写库快进的那一步会明确报错，改成页面走通或用专用数据）。
+    只有 create_data: false 的环境才跳过造数。
     """
     from flows.project_flow import ProjectFlow
+    if env.get("create_data", True) is False:
+        pytest.skip(f"环境 {env.get('_name')} 不允许新建数据（create_data: false），请用 test_data 登记的专用数据")
+    database = request.getfixturevalue("db") if env.get("db") else None   # 测试环境不配数据库：只走页面造数
 
     def _flow():
         page_as = lambda role, **kw: request.getfixturevalue("flow_page_as")(role, **kw)  # noqa: E731 用到页面时才启动浏览器
-        return ProjectFlow(login_as, db, env, page_as=page_as)
+        return ProjectFlow(login_as, database, env, page_as=page_as)
 
     def _shared(stage):
         flow = _flow()

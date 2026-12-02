@@ -37,7 +37,8 @@ STAGES = [
 
 class ProjectFlow:
     def __init__(self, login_as, db, env, page_as=None):
-        """page_as(role) -> 已登录页面，页面造数用它；不要在流程里自己启动 Playwright。"""
+        """page_as(role) -> 已登录页面，页面造数用它；不要在流程里自己启动 Playwright。
+        db 在测试环境为 None（测试环境不配数据库）：需要写库快进的步骤先调用 self.need_db("<步骤>")。"""
         self.page_as = page_as
         self.login_as = login_as
         self.db = db
@@ -83,8 +84,9 @@ class ProjectFlow:
         return ctx
 
     def move_to_open_time(self, section_id):
-        """不真等开标时间：改库把投标截止/开标时间提前。TODO 表名字段名"""
-        self.db.execute(
+        """不真等开标时间：改库把投标截止/开标时间提前。TODO 表名字段名
+        测试环境没有数据库：开标时间要在发布公告时就设成很近的时间（页面上填），或用专用数据。"""
+        self.need_db("开标时间快进").execute(
             "UPDATE TODO_section SET open_time = NOW(), bid_end_time = NOW() WHERE id = :id",
             id=section_id,
         )
@@ -127,3 +129,10 @@ class ProjectFlow:
         """给会改状态的用例复制一份（比重走页面快得多）。用 common.datasets.clone_rows 按主表→子表复制，
         返回新的 SectionContext。没实现时 section_at(shared=False) 会退回重新造数。"""
         raise NotImplementedError
+
+    def need_db(self, step):
+        """写库快进的步骤在开头调用：测试环境（没有数据库）里直接说明怎么办，而不是报一个看不懂的错。"""
+        if self.db is None:
+            raise RuntimeError(f"「{step}」要写库快进，但环境 {self.env.get('_name')} 没有数据库（测试环境不配库）。"
+                               "测试环境里这一步改为走页面；页面也走不通的，用 test_data 登记的专用数据")
+        return self.db

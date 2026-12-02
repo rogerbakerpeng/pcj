@@ -24,7 +24,7 @@ def check_write(sql, readonly=False):
     for s in statements:
         head = s.strip().split(None, 1)[0].upper() if s.strip() else ""
         if readonly:
-            raise WriteBlocked(f"当前环境只读（readonly: true），禁止执行 {head}。测试环境只查不改，用专用测试数据触发业务后核对结果。")
+            raise WriteBlocked(f"当前环境只读（readonly: true），禁止执行 {head}。共用环境不写库：需要数据就走页面造数（新建 AUTO_ 数据），结果从页面或接口核对。")
         if _FORBIDDEN.match(s):
             raise WriteBlocked(f"禁止通过自动化执行 {head}。表结构变更由研发确认后手工执行迁移脚本。")
         if _NEEDS_WHERE.match(s) and not re.search(r"\bwhere\b", s, re.I):
