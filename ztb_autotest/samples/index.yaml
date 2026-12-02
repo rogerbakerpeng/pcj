@@ -49,4 +49,5 @@ files:
 third_party:
   # - {id: eval_wsdl,      name: eval, path: third_party/eval/评标接口.wsdl,       source: 评标团队 2026-11, desc: 评标系统接口定义}
   # - {id: ntko_save_req,  name: ntko, path: third_party/ntko/保存请求抓包.txt,     source: 测试环境 F12 抓取, desc: 文档控件保存时上传到我们应用的请求，用于脚本重放}
+  # - {id: biz_manual,     name: manual, path: third_party/manual/业务操作手册.pdf, source: 交付 2026-12（可选，没有不等）, desc: 业务操作手册，用来查造数前置条件；和页面不一致时以页面为准}
   # - {id: ca_test_cert,   name: ca,   path: third_party/ca/说明.md,                source: CA 厂商, desc: 测试证书的申请方式和有效期（不放证书文件）}

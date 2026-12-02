@@ -3,52 +3,92 @@
     # .runtime/probe/看分包列表.py，执行：python .runtime/probe/看分包列表.py
     import sys; sys.path.insert(0, ".")
     from common.probe import open_page
-    with open_page("local", "agent") as page:
+    with open_page("test", "agent") as page:
         page.goto(...)
         ...
 
-- 自动选浏览器、用 pages/login_page.py 登录（复用 .runtime/auth/ 里的登录状态），不用每个探针重写登录
+- **优先复用常驻浏览器**（python tools/browser_session.py start --env test --role agent）：
+  连上去开一个新标签，用完只关这个标签；不抢屏幕、不重新登录、首页标签一直保留
+- 没有常驻会话时才临时启动一个浏览器（默认无界面；ZTB_BROWSER_MODE=minimized 时有窗口但最小化），
+  用 pages/login_page.py 登录并复用 .runtime/auth/ 里的登录状态
 - 出错时自动保存现场证据到 .runtime/failures/probe_<时间>/
 - 只给独立脚本用。用例和造数流程里用 page_as / flow_page_as，不要在 pytest 里调用它
 """
 import contextlib
+import os
 import sys
 import time
 
 
 @contextlib.contextmanager
-def open_page(env_name="local", role="agent", headless=True):
+def open_page(env_name="local", role="agent", mode=None):
     if "pytest" in sys.modules and getattr(sys.modules["pytest"], "_ztb_running", False):
         raise RuntimeError("用例和造数流程里请用 page_as / flow_page_as，不要用 common.probe.open_page")
     from playwright.sync_api import sync_playwright
 
-    from common import browser as bc
     from common import evidence
+    mode = mode or os.getenv("ZTB_BROWSER_MODE", "headless")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+    try:
+        from browser_session import get_session, set_window
+    except ImportError:
+        get_session = set_window = None
+    session = get_session(env_name, role) if get_session else None
+
+    with sync_playwright() as p:
+        if session:
+            browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{session['port']}")
+            page = evidence.watch(browser.contexts[0].new_page())
+            try:
+                yield from _run(page, evidence)
+            finally:
+                if not page.is_closed():
+                    page.close()          # 只关自己开的标签，浏览器和首页标签保留
+                browser.close()           # 断开连接，不关浏览器
+            return
+        browser = _launch(p, mode)
+        try:
+            ctx, page = _login(browser, env_name, role)
+            if mode == "minimized" and set_window:
+                set_window(page, "minimized")
+            yield from _run(evidence.watch(page), evidence)
+        finally:
+            browser.close()
+
+
+def _run(page, evidence):
+    try:
+        yield page
+    except Exception as e:
+        path = evidence.capture(f"probe_{time.strftime('%H%M%S')}", [page], f"{type(e).__name__}: {e}")
+        if path:
+            print(f"[探针] 出错，现场证据：{path}")
+        raise
+
+
+def _launch(p, mode):
+    from common import browser as bc
+    choice = bc.load_choice() or bc.choose(p.chromium.executable_path)
+    kwargs = {"headless": mode == "headless"}
+    if mode == "minimized":
+        kwargs["args"] = ["--start-minimized"]
+    if choice.get("channel"):
+        kwargs["channel"] = choice["channel"]
+    return p.chromium.launch(**kwargs)
+
+
+def _login(browser, env_name, role):
+    from common import browser as bc
     from common.config import get_env, load_project, require
     env = get_env(load_project(), env_name)
     auth = bc.RUNTIME_DIR / "auth" / f"{env_name}_{role}.json"
-    with sync_playwright() as p:
-        choice = bc.load_choice() or bc.choose(p.chromium.executable_path)
-        kwargs = {"headless": headless}
-        if choice.get("channel"):
-            kwargs["channel"] = choice["channel"]
-        b = p.chromium.launch(**kwargs)
-        try:
-            ctx = b.new_context(storage_state=str(auth)) if auth.exists() else b.new_context()
-            page = evidence.watch(ctx.new_page())
-            if not auth.exists():
-                from pages.login_page import LoginPage
-                base_url = require(env, "trade.base_url" if env.get("trade") else "portal.base_url")
-                account = require(env, f"accounts.{role}")
-                LoginPage(page, env).login(base_url, account["username"], account["password"])
-                auth.parent.mkdir(parents=True, exist_ok=True)
-                ctx.storage_state(path=str(auth))
-            try:
-                yield page
-            except Exception as e:
-                path = evidence.capture(f"probe_{time.strftime('%H%M%S')}", [page], f"{type(e).__name__}: {e}")
-                if path:
-                    print(f"[探针] 出错，现场证据：{path}")
-                raise
-        finally:
-            b.close()
+    ctx = browser.new_context(storage_state=str(auth)) if auth.exists() else browser.new_context()
+    page = ctx.new_page()
+    if not auth.exists():
+        from pages.login_page import LoginPage
+        base_url = require(env, "trade.base_url" if env.get("trade") else "portal.base_url")
+        account = require(env, f"accounts.{role}")
+        LoginPage(page, env).login(base_url, account["username"], account["password"])
+        auth.parent.mkdir(parents=True, exist_ok=True)
+        ctx.storage_state(path=str(auth))
+    return ctx, page

@@ -259,7 +259,7 @@ python -m mocks.eval_mock_server --host 0.0.0.0 --port 18080
 - **造数冒烟**：`preflight.py --stages <阶段>` 自测前先把要用的阶段造一次，造不出来就单独修造数链
 - **失败留现场**：界面用例失败自动保存截图、页面结构、弹窗遮罩、分页、请求记录到 `.runtime/failures/`
 - **三轮强制停**：运行器不再执行连续失败 3 轮的用例，确需再跑要写明理由
-- **查库走框架**：`python -m common.db --env local "SELECT ..."`；探针脚本用 `common.probe.open_page`
+- **查库走框架**：`python -m common.db --env local "SELECT ..."`；探针脚本用 `common.probe.open_page`；先 `python tools/browser_session.py start --env test --role agent` 开常驻浏览器（最小化、只登录一次），探针自动复用
 
 ### 流程图
 

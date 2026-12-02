@@ -32,6 +32,12 @@ def browser_type_launch_args(browser_type_launch_args, playwright):
         choice = browser_choice.load_choice() or browser_choice.choose(playwright.chromium.executable_path)
         if choice.get("channel"):
             args["channel"] = choice["channel"]
+    # 窗口方式：ZTB_BROWSER_MODE=headless（默认，无界面）/ minimized（有窗口但最小化，不抢屏幕）/ normal（正常窗口）
+    mode = os.getenv("ZTB_BROWSER_MODE", "headless")
+    if mode in ("minimized", "normal"):
+        args["headless"] = False
+        if mode == "minimized":
+            args["args"] = list(args.get("args") or []) + ["--start-minimized"]
     return args
 
 
