@@ -151,11 +151,15 @@ AI 在本目录处理三类任务：
 2. **沉淀完成的标准**：`python tools/make_data.py --env <环境> --flow <业务> --stage <阶段>` 一条命令能从头造到该阶段。下次造新数据就用这条命令，要改的表单数据用 `--set 预算=5000`；中途失败修好后 `--resume` 接着走，不从头来
 3. **步骤可续跑**：每个步骤先看 ctx 里有没有自己的产出（编号、rowguid），有就跳过；走完调用 `self.on_step("<阶段>", ctx)` 存进度
 4. **每一步的结果确认分环境**：有数据库的环境（本地）查库确认；**测试环境没有数据库，用 `common.miniui.wait_row` 从列表页回读**（取 rowguid、编号、状态）。同一个步骤两种都支持，不要让流程在测试环境因为查库而用不了
-5. **页面操作用 `common/miniui.py`**（EPOINT/MiniUI 通用，取值都限时，不会卡死）：
+5. **页面操作用 `common/miniui.py`**（EPOINT/MiniUI 通用，取值都限时，不会卡死）。**写造数脚本、摸新页面前先读 `docs/新点页面经验.md`**（新点页面常见误判和各业务页要点），完整写法参考 `docs/参考脚本/`：
+   - 等待一律 `miniui.sleep(page, 秒)`，不用 `time.sleep`（同步接口 sleep 期间收不到新弹窗）；等弹窗用 `find_frame(url=, has=, ready=miniui.XHR_QUIET)`
+   - 保存用 `miniui.save_and_wait`（确认请求发出、弹窗关闭）；工作流提交用 `press_workflow_button` + `sign_and_submit`；不是处理人用 `add_handler`
+   - 点了会关窗的按钮报 Frame was detached = 已经点了，回读确认，不要重点
    - 摸新表单：先 `miniui.print_form(page)` **一次读全**控件 id、类型、必填、下拉选项、表格和按钮，再写完整的一步一次执行；不要一个控件一个控件地试
    - 填表：`miniui.fill_form(frame, {id: 值 或 (值, 显示文字)})`，自带页面校验
    - **点按钮用 `miniui.click_and_settle`**：随后冒出来的确认框（「确定要提交吗」）、成功提示、浏览器原生确认框自动点掉并记下文字；校验失败和报错类提示抛 `PageRejected`，不盲点过去
-   - 项目特有的弹窗（如审批意见窗口）在 `pages/` 里用 `miniui.register_handler` 注册一次，之后所有步骤自动处理，例如 `miniui.register_handler("办理意见", *miniui.opinion_handler("commonoperationhandlesign"))`。遇到新的弹窗类型就补一个，不要每次现场摸
+   - 项目特有的弹窗在 `pages/` 里用 `miniui.register_handler` 注册一次，之后所有步骤自动处理；遇到新的弹窗类型就补一个，不要每次现场摸
+   - 发现新点框架**通用**的新规律（换个新点系统也会遇到）：记进本项目 `flows/造数能力.md` 并在交付总结里列出，由框架维护人补进 `docs/新点页面经验.md` 和 `common/miniui.py`（框架层文件，项目里改了会在升级时被覆盖）
 6. **浏览器卡住不重启**：探针和造数复用 `tools/browser_session.py` 的常驻浏览器，不自己另写常驻进程；操作默认 30 秒超时；卡住只关当前标签、开新标签重试。**同一个按钮或弹窗失败 3 次就停下汇报**，不靠反复重启浏览器硬试
 7. 摸新页面、写造数脚本这类长任务用能力强的模型；照现成脚本造数可以用快速模型
 

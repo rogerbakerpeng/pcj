@@ -45,10 +45,13 @@ def find_flows():
         except Exception as e:  # noqa: BLE001
             print(f"  （跳过 {f.name}：导入失败 {type(e).__name__}: {str(e)[:100]}）")
             continue
-        for _, cls in inspect.getmembers(mod, inspect.isclass):
-            if cls.__module__ == mod_name and (getattr(cls, "STAGES", None) or getattr(mod, "STAGES", None)):
-                out[f.stem[:-5]] = (mod, cls)
-                break
+        # 只认有 reach() 的类：模块里还有 Ctx 之类的数据类时，按字母序会先取到它（2026-12-03 踩过）
+        cands = [cls for _, cls in inspect.getmembers(mod, inspect.isclass)
+                 if cls.__module__ == mod_name and callable(getattr(cls, "reach", None))
+                 and (getattr(cls, "STAGES", None) or getattr(mod, "STAGES", None))]
+        cands.sort(key=lambda c: 0 if "STAGES" in vars(c) else 1)      # 类上直接定义了 STAGES 的优先
+        if cands:
+            out[f.stem[:-5]] = (mod, cands[0])
     return out
 
 
