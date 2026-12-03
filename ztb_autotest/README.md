@@ -260,6 +260,7 @@ python -m mocks.eval_mock_server --host 0.0.0.0 --port 18080
 - **失败留现场**：界面用例失败自动保存截图、页面结构、弹窗遮罩、分页、请求记录到 `.runtime/failures/`
 - **三轮强制停**：运行器不再执行连续失败 3 轮的用例，确需再跑要写明理由
 - **查库走框架**：`python -m common.db --env local "SELECT ..."`；探针脚本用 `common.probe.open_page`；先 `python tools/browser_session.py start --env test --role agent` 开常驻浏览器（最小化、只登录一次），探针自动复用
+- **造数据**：`python tools/make_data.py --env test --flow <业务> --stage <阶段> --set 字段=值`（用 flows/ 里沉淀的脚本，一条命令造到指定阶段）；页面操作用 `common/miniui.py`，确认框自动处理
 
 ### 流程图
 

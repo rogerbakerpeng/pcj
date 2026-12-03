@@ -5,7 +5,35 @@
 每一步也可以单独调用：测「澄清」就停在公告发布，测 ①② 就造到开标完成，测标后就造到定标。
 每一步按情况选做法：本系统无外部依赖的走业务接口；外部系统的结果由脚本扮演对方回写；
 走不通的（CA 解密、等时间）只对这一步写库快进，并在 flows/造数能力.md 登记绕过了什么。
-被测环节本身不在这里造，必须走真实业务。新阶段接在 STAGES 末尾补。"""
+被测环节本身不在这里造，必须走真实业务。新阶段接在 STAGES 末尾补。
+
+造数脚本的写法（页面造数，本地和测试环境共用一份；规则见 AGENTS.md「造数沉淀成脚本」）：
+
+    class FrameprotocolFlow:
+        STAGES = [("计划已审核", "plan_audited"), ("立项已提交", "project_submitted"), ...]
+        DEFAULTS = {"预算": 3000, "品目数": 2, "采购人": "xxx"}     # 一份能跑通的表单数据；make_data.py --set 只改几项
+
+        def plan_audited(self, ctx=None):
+            ctx = ctx or Ctx()
+            if ctx.plan_guid:                                       # 已做过（--resume）就跳过
+                return ctx
+            page = self.page_as("agent")
+            miniui.goto(page, base + LIST_URL)
+            fr = miniui.find_frame(page, has="mini.get('datagrid')")
+            miniui.click_and_settle(page, fr, "新增")
+            form = miniui.find_frame(page, url="jihuashouli_add")
+            miniui.fill_form(form, {"shouliname": name, "yusuanprice": self.data["预算"], "caigoufs": ("4", "框架协议")})
+            miniui.click_and_settle(page, form, "保存")          # 确认框、成功提示自动点掉，报错会抛 PageRejected
+            ctx.plan_guid = self.confirm_row(LIST_URL, {"shouliname": name}, "cg_caigoujh", "shouliname")["rowguid"]
+            self.on_step("计划已审核", ctx)
+            return ctx
+
+        def confirm_row(self, list_url, match, table, key):
+            # 每一步的结果确认：有数据库（本地）查库；没有数据库（测试环境）从列表页回读
+            if self.db is not None:
+                return self.db.query_one(f"SELECT * FROM {table} WHERE {key} = :v", v=match[key])
+            return miniui.wait_row(self.page_as("agent"), base + list_url, match)
+"""
 import time
 from dataclasses import dataclass, field
 
@@ -44,6 +72,8 @@ class ProjectFlow:
         self.db = db
         self.env = env
         self.prefix = env.get("data_prefix", "AUTO_")
+        self.data = {}                                   # 表单数据（tools/make_data.py 用 DEFAULTS + --set 填）
+        self.on_step = lambda step, ctx: None            # 每走完一步存进度（make_data.py 会替换）
 
     def _name(self, label):
         return f"{self.prefix}{label}_{int(time.time() * 1000)}"

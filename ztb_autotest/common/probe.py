@@ -11,6 +11,7 @@
   连上去开一个新标签，用完只关这个标签；不抢屏幕、不重新登录、首页标签一直保留
 - 没有常驻会话时才临时启动一个浏览器（默认无界面；ZTB_BROWSER_MODE=minimized 时有窗口但最小化），
   用 pages/login_page.py 登录并复用 .runtime/auth/ 里的登录状态
+- 每个操作默认 30 秒超时（ZTB_PROBE_TIMEOUT_MS），卡住就报错，不无限等；页面取值用 common.miniui.eval_js（也限时）
 - 出错时自动保存现场证据到 .runtime/failures/probe_<时间>/
 - 只给独立脚本用。用例和造数流程里用 page_as / flow_page_as，不要在 pytest 里调用它
 """
@@ -57,6 +58,8 @@ def open_page(env_name="local", role="agent", mode=None):
 
 
 def _run(page, evidence):
+    page.set_default_timeout(int(os.getenv("ZTB_PROBE_TIMEOUT_MS", "30000")))   # 卡住 30 秒就报错，不无限等
+    page.set_default_navigation_timeout(45000)
     try:
         yield page
     except Exception as e:
