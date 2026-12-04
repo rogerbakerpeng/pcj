@@ -80,18 +80,43 @@ def _launch(p, mode):
     return p.chromium.launch(**kwargs)
 
 
+AUTH_TTL_SECONDS = int(os.getenv("ZTB_AUTH_TTL_MINUTES", "30")) * 60   # 和用例的登录状态有效期一致
+
+
 def _login(browser, env_name, role):
+    """登录状态缓存超过有效期（默认 30 分钟）就重新登录；缓存虽新但服务重启过、打开首页落到登录页的，也重新登录。"""
     from common import browser as bc
     from common.config import get_env, load_project, require
     env = get_env(load_project(), env_name)
+    base_url = require(env, "trade.base_url" if env.get("trade") else "portal.base_url")
     auth = bc.RUNTIME_DIR / "auth" / f"{env_name}_{role}.json"
-    ctx = browser.new_context(storage_state=str(auth)) if auth.exists() else browser.new_context()
+    fresh = auth.exists() and time.time() - auth.stat().st_mtime <= AUTH_TTL_SECONDS
+    if fresh:
+        ctx = browser.new_context(storage_state=str(auth))
+        page = ctx.new_page()
+        try:
+            page.goto(base_url, wait_until="domcontentloaded", timeout=45000)
+        except Exception:  # noqa: BLE001
+            pass
+        if not _on_login_page(page):
+            return ctx, page
+        ctx.close()
+        print("[探针] 缓存的登录状态已失效（服务可能重启过），重新登录")
+    ctx = browser.new_context()
     page = ctx.new_page()
-    if not auth.exists():
-        from pages.login_page import LoginPage
-        base_url = require(env, "trade.base_url" if env.get("trade") else "portal.base_url")
-        account = require(env, f"accounts.{role}")
-        LoginPage(page, env).login(base_url, account["username"], account["password"])
-        auth.parent.mkdir(parents=True, exist_ok=True)
-        ctx.storage_state(path=str(auth))
+    from pages.login_page import LoginPage
+    account = require(env, f"accounts.{role}")
+    LoginPage(page, env).login(base_url, account["username"], account["password"])
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    ctx.storage_state(path=str(auth))
     return ctx, page
+
+
+def _on_login_page(page):
+    """是否停在登录页：地址含 login，或页面上有可见的密码框。"""
+    try:
+        if "login" in (page.url or "").lower():
+            return True
+        return page.locator("input[type=password]:visible").count() > 0
+    except Exception:  # noqa: BLE001
+        return False

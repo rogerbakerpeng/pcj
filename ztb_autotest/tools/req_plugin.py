@@ -18,8 +18,19 @@ def _short(report):
     return str(rep).strip().splitlines()[-1][:400] if rep else ""
 
 
+_REQS = {}
+
+
+def pytest_collection_modifyitems(session, config, items):
+    for it in items:
+        m = it.get_closest_marker("req")
+        if m and m.args:
+            _REQS[it.nodeid] = list(m.args)
+
+
 def pytest_runtest_logreport(report):
-    item = _RESULTS.setdefault(report.nodeid, {"outcome": "passed", "duration": 0.0, "detail": ""})
+    item = _RESULTS.setdefault(report.nodeid, {"outcome": "passed", "duration": 0.0, "detail": "",
+                                               "reqs": _REQS.get(report.nodeid, [])})
     item["duration"] += getattr(report, "duration", 0.0) or 0.0
     if report.skipped:
         if hasattr(report, "wasxfail"):

@@ -9,6 +9,7 @@
     python tools/run_req.py --req <需求目录名> --env local --failed --fresh-data 已定标   重造指定数据集再跑（默认复用上一轮造好的）
     python tools/run_req.py --req <需求目录名> --env local --force-case "013" --reason "已找到根因：……"   连续失败 3 轮后确需再跑
     python tools/run_req.py --req <需求目录名> --env local --cleanup    出报告后清理 AUTO_ 数据和数据集缓存
+    python tools/run_req.py --req <需求目录名> --env local -k "004 or 002" --repeat 3   修了偶发问题后，只把这几条连跑 3 遍确认稳定
 
 做了什么：
   - 完整输出写入日志文件，屏幕只给摘要：每条失败用例的断言信息和位置。不需要再用 tail / grep 截取，也不需要重跑看详情
@@ -19,6 +20,8 @@
   - 造好的数据默认跨轮复用（common/datasets.py），不清理；--fresh-data 才重造
   - 同一需求同时只能有一次运行；运行期间改了代码会提示「本轮结果可能基于旧代码」
   - 界面用例失败时给出现场证据目录（截图、页面结构、请求记录），先看证据再判断原因
+  - --repeat N：确认偶发失败修好了，只把相关用例连跑 N 遍（不用全量反复跑），任一遍失败就算失败并标「偶发」
+  - 按模块回归时，不属于本需求的失败（其他需求的用例）单独列出，不用逐条排查是不是本需求引起的
 
 定性类别：c = 预期可能有误或需求未覆盖（待交付确认）；d = 环境问题；ok = 取消定性
 """
@@ -101,12 +104,16 @@ def _classify(state, spec):
         print(f"已定性：{_name(n)} → {kind} {note.strip()}")
 
 
-def _summary(state, last=None, log=None, stop=""):
+def _summary(state, last=None, log=None, stop="", own_req=None):
     tests = state["tests"]
     by = {}
     for n, t in tests.items():
         by.setdefault(t.get("outcome", "?"), []).append(n)
     open_fail = [n for n in tests if tests[n].get("outcome") in ("failed", "error") and not tests[n].get("class")]
+    others = []
+    if own_req:     # 按模块回归：其他需求的用例失败单列，不算本需求的未解决失败
+        others = [n for n in open_fail if tests[n].get("reqs") and own_req not in tests[n]["reqs"]]
+        open_fail = [n for n in open_fail if n not in others]
     classified = [n for n in tests if tests[n].get("class")]
     deferred = [n for n in by.get("skipped", []) if "环境" in tests[n].get("detail", "") or "人工" in tests[n].get("detail", "")]
     print("\n" + "=" * 20 + f" 自测摘要（第 {state['runs']} 次运行）" + "=" * 20)
@@ -122,6 +129,17 @@ def _summary(state, last=None, log=None, stop=""):
             print(f"  {BAD_MARK} {_name(n)}（第 {t.get('rounds', 1)} 轮）{flag}\n      {t.get('detail', '')}")
             if t.get("evidence"):
                 print(f"      现场：{t['evidence']}（截图、页面结构、可见弹窗和遮罩、分页、请求记录）")
+    if others:
+        by_req = {}
+        for n in others:
+            by_req.setdefault("、".join(tests[n]["reqs"]), []).append(n)
+        print(f"\n其他需求的用例失败 {len(others)} 条（不是本需求的用例；本需求没改到这些功能时，报告里如实列出即可，不用逐条排查）：")
+        for r, ns in by_req.items():
+            print(f"  需求 {r}：" + "、".join(_name(n) for n in ns[:8]) + ("……" if len(ns) > 8 else ""))
+            print(f"      例：{tests[ns[0]].get('detail', '')[:200]}")
+    flaky = [n for n in tests if tests[n].get("flaky")]
+    if flaky:
+        print(f"\n偶发（连跑中时好时坏）{len(flaky)} 条：" + "；".join(f"{_name(n)} {tests[n]['flaky']}" for n in flaky))
     if classified:
         print(f"\n已定性 {len(classified)} 条（默认不再重跑，写进自测报告）：")
         for n in classified:
@@ -191,6 +209,8 @@ def main():
     ap.add_argument("--force-case", default=None, help="连续失败 3 轮后仍要再跑的用例关键字（必须同时给 --reason）")
     ap.add_argument("--reason", default=None, help="--force-case 的理由：已找到的根因和这次的改法")
     ap.add_argument("--force-run", action="store_true", help="上一次运行异常中断、留下运行锁时使用")
+    ap.add_argument("--repeat", type=int, default=1, help="连跑几遍（确认偶发失败已修好；配合 -k 或 --failed，不要用在全量上）")
+    ap.add_argument("--of-req", default=None, help="按模块回归时，标出属于哪个需求（默认取 --req）")
     ap.add_argument("--cleanup", action="store_true", help="清理本环境的 AUTO_ 数据和数据集缓存（出报告后执行）")
     ap.add_argument("pytest_args", nargs="*", help="透传给 pytest 的其他参数，写在 -- 之后")
     a = ap.parse_args()
@@ -267,9 +287,27 @@ def main():
     if a.fresh_data:
         env["ZTB_FRESH_DATA"] = a.fresh_data
     started = time.time()
+    repeat = max(1, a.repeat)
+    if repeat > 1 and not (a.keyword or a.failed):
+        print("--repeat 要配合 -k 或 --failed 使用：只连跑修过的那几条，全量最后跑一次就够。")
+        lock.unlink(missing_ok=True)
+        state["runs"] -= 1
+        return 2
+    runs_data = []
     try:
-        with open(log, "w", encoding="utf-8", errors="replace") as f:
-            proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
+        for i in range(repeat):
+            with open(log, "w" if i == 0 else "a", encoding="utf-8", errors="replace") as f:
+                if repeat > 1:
+                    f.write(f"\n========== 第 {i + 1}/{repeat} 遍 ==========\n")
+                    f.flush()
+                proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
+            if not result_file.exists():
+                break                       # 没跑起来（环境未配置等）：不再连跑
+            runs_data.append(json.loads(result_file.read_text(encoding="utf-8")))
+            if i < repeat - 1:
+                result_file.unlink(missing_ok=True)
+            if repeat > 1:
+                print(f"第 {i + 1}/{repeat} 遍完成。")
     finally:
         lock.unlink(missing_ok=True)
     took = time.time() - started
@@ -287,16 +325,26 @@ def main():
         _save(d, state)
         return proc.returncode or 4
 
-    data = json.loads(result_file.read_text(encoding="utf-8"))
-    last = data["results"]
+    data = runs_data[-1] if runs_data else json.loads(result_file.read_text(encoding="utf-8"))
+    last = dict(data["results"])
+    if len(runs_data) > 1:      # 连跑：任一遍失败就算失败，并记下几遍里失败了几遍
+        for n in last:
+            outs = [rd["results"][n] for rd in runs_data if n in rd["results"]]
+            bad = [o for o in outs if o["outcome"] in ("failed", "error")]
+            if bad:
+                last[n] = {**bad[-1], "duration": sum(o["duration"] for o in outs) / len(outs)}
+            tests.setdefault(n, {})["flaky"] = f"{len(bad)}/{len(outs)} 遍失败" if bad and len(bad) < len(outs) else None
+            if not tests[n]["flaky"]:
+                tests[n].pop("flaky", None)
     for n, r in last.items():
         t = tests.setdefault(n, {})
         failed = r["outcome"] in ("failed", "error")
         t["rounds"] = (t.get("rounds", 0) + 1) if failed else 0
-        t.update(outcome=r["outcome"], detail=r["detail"], duration=round(r["duration"], 1))
+        t.update(outcome=r["outcome"], detail=r["detail"], duration=round(r["duration"], 1), reqs=r.get("reqs", []))
     _save(d, state)
     print(f"用时 {took:.0f} 秒。")
-    open_fail = _summary(state, last=last, log=log, stop=data.get("stop", ""))
+    own = (a.of_req or a.req) if a.module else None
+    open_fail = _summary(state, last=last, log=log, stop=data.get("stop", ""), own_req=own)
     return 1 if open_fail or data.get("stop") else 0
 
 

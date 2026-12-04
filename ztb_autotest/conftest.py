@@ -147,18 +147,34 @@ def pytest_collection_modifyitems(config, items):
     env_name = config.getoption("--env")
     env = get_env(project, env_name)
     bad = set()
+    # 按需求跑（--req）时缺配置就停：本需求的用例必须能跑；
+    # 按模块回归、按标签冒烟（-m p0）这类大范围运行时，缺配置的用例跳过并列出，不让一条用例的配置拖垮整批
+    strict = bool(req)
+    skipped_cfg = {}
     for item in items:
         if any(m.name == "skip" for m in item.iter_markers()):
             continue
-        if not _apply_needs(item, env, env_name, bad):
+        mine = set()
+        if not _apply_needs(item, env, env_name, mine):
+            if strict:
+                bad.update(mine)
             continue
         names = set(getattr(item, "fixturenames", ()))
         if "login_as" in names and is_missing(lookup(env, "trade.base_url")):
-            bad.add("trade.base_url")
+            mine.add("trade.base_url")
         if "db" in names and env.get("db") is not None and is_missing(lookup(env, "db.url")):
-            bad.add("db.url")
+            mine.add("db.url")
         for mark in item.iter_markers("needs_config"):      # 用例显式声明的必需配置项
-            bad.update(a for a in mark.args if is_missing(lookup(env, a)))
+            mine.update(a for a in mark.args if is_missing(lookup(env, a)))
+        if mine and not strict:
+            item.add_marker(pytest.mark.skip(reason=f"环境 {env_name} 缺配置 {'、'.join(sorted(mine))}：补好配置后执行（不是用例失败）"))
+            for k in mine:
+                skipped_cfg.setdefault(k, []).append(item.nodeid)
+        else:
+            bad.update(mine)
+    if skipped_cfg:
+        print("\n[缺配置的用例已跳过] " + "；".join(f"{k}：{len(v)} 条" for k, v in skipped_cfg.items())
+              + "。补好 project.yaml 对应配置后可再跑。")
     if bad:
         _stop("环境未配置", f"环境 {env_name} 中，本次要运行的用例需要以下配置，但仍是 TODO、为空或含未设置的环境变量"
               f"（如 ${{ZTB_DB_PWD}}）：{'、'.join(sorted(bad))}。\n"

@@ -9,6 +9,9 @@
     handle = miniui.press_workflow_button(page, wf, "提交采购人分包")             # 工作流按钮 → 办理窗口
     miniui.sign_and_submit(page, handle)                                          # 填意见 → 确认提交 → 处理提示框
     row = miniui.wait_row(page, base + "/zfcg/xx/xx_list", {"xxname": "AUTO_xxx"})   # 无库环境从列表页确认结果
+    rows = miniui.search_list(fr, {"bdno": "CZ2026-0012-001", "rblAuditstatus": ""})  # 查询并确认条件没被自动刷新冲掉
+    miniui.row_action(fr, {"bdno": "CZ2026-0012-001"}, "编辑")                     # 操作列精确点按钮，灰的直接报原因
+    miniui.pick_row(dlg, {"biaoduanno": "CZ2026-0012-001"}, confirm="确认选择")    # 挑选弹窗：选中并校验后再确认
 
 这些方法都是在测试环境实跑踩坑后沉淀的（2026-12-03 框架协议全链，见 docs/新点页面经验.md），写新流程前先读那份文档。
 最要紧的几条：
@@ -400,27 +403,41 @@ def hide_windows(page, url_pattern):
 
 # ---------------- 确认框 / 提示框 ----------------
 
+# 提示框有两种：.mini-messagebox；以及 mini-window 形式的小提示（如编辑页保存后的「提醒 保存成功！ 确定」：
+# 窗口里没有 iframe、文字很短、有「确定」按钮）。两种都认。
+_BOXES_EXPR = r"""(() => {
+  const vis = e => !!(e && (e.offsetWidth || e.offsetHeight));
+  const btnText = b => (b.innerText || b.value || '').trim();
+  const msg = [...document.querySelectorAll('.mini-messagebox')].filter(vis);
+  const win = [...document.querySelectorAll('.mini-window')].filter(w => vis(w) && !w.classList.contains('mini-messagebox')
+      && !w.querySelector('iframe') && !w.querySelector('textarea, input[type=text]:not([readonly])') && (w.innerText || '').trim().length < 200
+      && [...w.querySelectorAll('.mini-button, a, button, input[type=button]')].some(b => vis(b) && /^(确定|确认|知道了|我知道了|OK)$/.test(btnText(b))));
+  return msg.concat(win);
+})()"""
 _BOX_JS = r"""() => {
   const vis = e => !!(e && (e.offsetWidth || e.offsetHeight));
-  const boxes = [...document.querySelectorAll('.mini-messagebox')].filter(vis);
+  const boxes = __BOXES__;
   if (!boxes.length) return null;
   const box = boxes[boxes.length - 1];
-  const text = (box.querySelector('.mini-messagebox-content') || box).innerText.replace(/\s+/g, ' ').trim();
+  const text = (box.querySelector('.mini-messagebox-content') || box.querySelector('.mini-panel-body') || box).innerText.replace(/\s+/g, ' ').trim();
   const btns = [...box.querySelectorAll('.mini-button, a, button, input[type=button]')].filter(vis);
   return {text, buttons: btns.map(b => (b.innerText || b.value || '').trim())};
 }"""
 
 _BOX_CLICK_JS = r"""(name) => {
   const vis = e => !!(e && (e.offsetWidth || e.offsetHeight));
-  const boxes = [...document.querySelectorAll('.mini-messagebox')].filter(vis);
+  const boxes = __BOXES__;
   if (!boxes.length) return false;
   const box = boxes[boxes.length - 1];
   const b = [...box.querySelectorAll('.mini-button, a, button, input[type=button]')].filter(vis)
       .find(e => (e.innerText || e.value || '').trim() === name);
-  if (b) { b.click(); return true; }
+  if (b) { const w = (typeof mini !== 'undefined') ? mini.get(b) : null; if (w && w.fire) w.fire('click'); else b.click(); return true; }
   const close = box.querySelector('.mini-tools-close, .mini-panel-close'); if (close) { close.click(); return true; }
+  const mw = (typeof mini !== 'undefined' && box.id) ? mini.get(box.id) : null; if (mw && mw.hide) { mw.hide(); return true; }
   return false;
 }"""
+_BOX_JS = _BOX_JS.replace("__BOXES__", _BOXES_EXPR)
+_BOX_CLICK_JS = _BOX_CLICK_JS.replace("__BOXES__", _BOXES_EXPR)
 
 
 def native_dialogs(page):
@@ -631,12 +648,122 @@ def wait_grid(frame, grid_id="datagrid", timeout=90):
     raise TimeoutError(f"表格 {grid_id} {timeout} 秒内没有数据")
 
 
-def open_list(page, url, grid_id="datagrid", timeout=60):
-    """地址直达列表页（菜单会改版，不靠菜单名），等表格有数据，返回表格所在 frame。"""
-    goto(page, url)
-    fr = find_frame(page, has=f"mini.get('{grid_id}')", timeout=timeout * 1000)
-    wait_grid(fr, grid_id, timeout)
+_BUSY_JS = r"""(gid) => {
+  const vis = e => !!(e && (e.offsetWidth || e.offsetHeight));
+  const mask = [...document.querySelectorAll('.mini-mask, .mini-mask-loading, .mini-mask-background, .page-loading')].some(vis);
+  let loading = false;
+  try { const g = gid && mini.get(gid); loading = !!(g && g.isLoading && g.isLoading()); } catch (e) {}
+  return mask || loading;
+}"""
+
+
+def wait_idle(frame, grid_id="datagrid", timeout=30, settle_ms=600):
+    """等加载遮罩消失、表格不在加载，并且连续 settle_ms 毫秒保持空闲（列表常有先后两次刷新，只等第一次不够）。
+    超时返回 False，不抛错，由调用方决定重载还是报错。"""
+    end, calm = time.time() + timeout, None
+    while time.time() < end:
+        busy = try_eval(frame, _BUSY_JS, grid_id, timeout=2000, default=True)
+        if busy:
+            calm = None
+        elif calm is None:
+            calm = time.time()
+        elif (time.time() - calm) * 1000 >= settle_ms:
+            return True
+        sleep(frame, 0.2)
+    return False
+
+
+def open_list(page, url, grid_id="datagrid", timeout=60, need_rows=True):
+    """地址直达列表页（菜单会改版，不靠菜单名），等页面空闲（遮罩消失）且表格有数据，返回表格所在 frame。
+    列表页偶发初始化卡住（遮罩 30 秒不消失、列表请求没发出）时自动重载一次。"""
+    for attempt in range(2):
+        goto(page, url)
+        fr = find_frame(page, has=f"mini.get('{grid_id}')", timeout=timeout * 1000)
+        if wait_idle(fr, grid_id, timeout=30):
+            break
+        if attempt == 0:
+            print(f"[miniui] 列表页 30 秒没加载完（遮罩不消失），重载一次：{url}")
+    else:
+        raise PageRejected(f"列表页两次加载都卡住（遮罩不消失）：{url}；最近请求：{requests_log(page)[-8:]}")
+    if need_rows:
+        wait_grid(fr, grid_id, timeout)
     return fr
+
+
+def search_list(frame, values, grid_id="datagrid", buttons=("搜索", "查询"), tries=3):
+    """填查询条件并刷新列表，确认条件没被页面自己的刷新冲掉，返回当前表格数据（一次性读取）。
+    - 关弹窗后列表常会自己刷新一次并重置查询条件，所以：先等空闲 → 填 → 点搜索 → 等空闲 → 回读条件，被重置就重来
+    - 列表的审核状态等单选默认常是「待审核」，查草稿要把它一起放进 values（如 {"rblAuditstatus": ""} 表示所有，按 print_form 看值）"""
+    for _ in range(tries):
+        wait_idle(frame, grid_id)
+        fill_form(frame, values, check=False)
+        if not any(click(frame, b) for b in buttons):
+            try_eval(frame, "(gid) => { const g = mini.get(gid); if (g && g.reload) g.reload(); return true; }", grid_id)
+        wait_idle(frame, grid_id)
+        now = eval_js(frame, "(ids) => Object.fromEntries(ids.map(i => [i, mini.get(i) ? String(mini.get(i).getValue()) : null]))", list(values))
+        want = {k: str(v[0] if isinstance(v, (tuple, list)) else v) for k, v in values.items()}
+        if all(now.get(k) == v for k, v in want.items()):
+            return eval_js(frame, "(gid) => mini.get(gid).getData() || []", grid_id)
+        sleep(frame, 1)
+    raise PageRejected(f"查询条件 {tries} 次都被页面刷新冲掉了：想要 {want}，实际 {now}")
+
+
+def pick_row(frame, match, grid_id="datagrid", confirm="确认选择", search=None, tries=3):
+    """挑选弹窗里选一行并确认：(可选)先按 search 查询 → 等空闲 → 用表格接口选中 → 校验 getSelecteds() 确实有它 → 点确认。
+    选中后被迟到的刷新冲掉（页面提示「尚未选择…」）时重来。返回选中的行数据。"""
+    for _ in range(tries):
+        if search:
+            search_list(frame, search, grid_id)
+        else:
+            wait_idle(frame, grid_id)
+        rows = grid_rows(frame, match, grid_id)
+        if not rows:
+            sleep(frame, 1)
+            continue
+        select_rows(frame, grid_id, match)
+        sel = eval_js(frame, "(gid) => { const g = mini.get(gid); return (g.getSelecteds ? g.getSelecteds() : [g.getSelected()]).filter(Boolean); }", grid_id)
+        if not any(all(str(r.get(k, "")).find(str(v)) >= 0 for k, v in match.items()) for r in sel):
+            sleep(frame, 0.5)
+            continue
+        if not confirm:
+            return rows[0]
+        page = frame.page
+        msgs = click_and_settle(page, frame, confirm, wait=3, accept_reject=True)
+        if any("尚未选择" in m or "请选择" in m for m in msgs):
+            continue
+        return rows[0]
+    raise PageRejected(f"挑选弹窗里没能选中 {match}（{tries} 次）；可见行：{grid_rows(frame, {}, grid_id)[:3]}")
+
+
+_ROW_ACTION_JS = r"""([gid, match, action]) => {
+  const g = mini.get(gid); if (!g) return {err: 'NO_GRID'};
+  const data = g.getData() || [];
+  const idx = data.findIndex(r => Object.entries(match).every(([k, v]) => String(r[k] ?? '').includes(String(v))));
+  if (idx < 0) return {err: 'NO_ROW', rows: data.length};
+  const rowEl = g.getRowEl ? g.getRowEl(data[idx]) : null;
+  const row = rowEl || g.el.querySelectorAll('.mini-grid-row')[idx];
+  if (!row) return {err: 'NO_ROW_EL'};
+  const acts = [...row.querySelectorAll('td.mini-actioncolumn-cell .action-text, td.mini-actioncolumn-cell a, td.mini-actioncolumn-cell [data-tooltip]')];
+  const el = acts.find(e => (e.innerText || e.getAttribute('data-tooltip') || '').trim() === action);
+  if (!el) return {err: 'NO_ACTION', actions: acts.map(e => (e.innerText || e.getAttribute('data-tooltip') || '').trim())};
+  if (el.classList.contains('mini-disabled') || el.closest('.mini-disabled') || el.getAttribute('disabled') !== null) return {err: 'DISABLED'};
+  el.click();
+  return {ok: true, row: data[idx]};
+}"""
+
+
+def row_action(frame, match, action, grid_id="datagrid"):
+    """点列表某一行操作列里的按钮（「编辑」「查看」「删除」…）：按行数据定位行，操作列里按文字**精确**匹配
+    （按文字模糊找会先命中状态列的「编辑中」）。按钮是灰的抛 PageRejected——多半是当前状态不允许这个操作
+    （例：有编辑权限的人在「编辑中」状态「查看」是灰的，「审核通过」状态「编辑」是灰的）。返回该行数据。"""
+    r = click_js(frame, _ROW_ACTION_JS, [grid_id, match, action])
+    if r is True:
+        return {}
+    if r.get("err") == "DISABLED":
+        raise PageRejected(f"行 {match} 的「{action}」是灰的：当前状态不允许这个操作，检查数据状态而不是重试")
+    if r.get("err"):
+        raise PageRejected(f"行操作「{action}」失败：{r}")
+    return r["row"]
 
 
 def edit_url(btn_json):
