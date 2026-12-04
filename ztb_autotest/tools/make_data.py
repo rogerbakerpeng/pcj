@@ -4,6 +4,7 @@
     python tools/make_data.py --env test --flow frameprotocol --stage 征集公告已发布
     python tools/make_data.py --env test --flow frameprotocol --stage 征集公告已发布 --set 预算=5000 --set 品目数=3
     python tools/make_data.py --env test --flow frameprotocol --stage 征集公告已发布 --resume   # 接着上次没造完的继续
+    python tools/make_data.py --env local --flow gkzb --stage 采购公告已发布 --reuse   # 有现成能用的就借，没有再造
 
 - 流程类写在 flows/<名称>_flow.py，约定见 flows/project_flow.py 开头的「造数脚本的写法」
 - 表单数据：流程类的 DEFAULTS 是一份能跑通的默认值，--set 只覆盖要改的几项
@@ -88,6 +89,7 @@ def main():
     ap.add_argument("--stage", help="造到哪个阶段（STAGES 里的名称）")
     ap.add_argument("--set", action="append", help="覆盖表单数据，如 --set 预算=5000，可写多个")
     ap.add_argument("--resume", action="store_true", help="接着上次的进度继续")
+    ap.add_argument("--reuse", action="store_true", help="先借现成可用的数据（find_existing + still_valid），借不到再造（默认总是造新的）")
     ap.add_argument("--list", action="store_true", help="列出流程和阶段")
     a = ap.parse_args()
 
@@ -138,10 +140,14 @@ def main():
 
         flow = cls(login_as=None, db=db, env=env, page_as=page_as)
         flow.data = {**getattr(cls, "DEFAULTS", {}), **parse_sets(a.set)}
-        flow.on_step = save      # 流程每走完一步调用 self.on_step(步骤名, ctx) 存进度（可选）
+        _prev_step = flow.on_step
+        flow.on_step = lambda step, c: (save(step, c), _prev_step(step, c))      # 流程每走完一步调用 self.on_step(步骤名, ctx) 存进度（可选）
         started = time.time()
         try:
-            ctx = flow.reach(a.stage, ctx=ctx) if "ctx" in inspect.signature(flow.reach).parameters else flow.reach(a.stage)
+            if a.reuse and hasattr(flow, "obtain"):
+                ctx = flow.obtain(a.stage, shared=True)
+            else:
+                ctx = flow.reach(a.stage, ctx=ctx) if "ctx" in inspect.signature(flow.reach).parameters else flow.reach(a.stage)
         except Exception as e:
             print(f"\n✘ 造数在途中失败：{type(e).__name__}: {str(e)[:500]}")
             print(f"  已完成的进度在 {sf.relative_to(ROOT)}，修好后加 --resume 接着走；现场证据见 .runtime/failures/probe_*")

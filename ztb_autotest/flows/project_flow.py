@@ -7,32 +7,31 @@
 走不通的（CA 解密、等时间）只对这一步写库快进，并在 flows/造数能力.md 登记绕过了什么。
 被测环节本身不在这里造，必须走真实业务。新阶段接在 STAGES 末尾补。
 
-造数脚本的写法（页面造数，本地和测试环境共用一份；规则见 AGENTS.md「造数沉淀成脚本」）：
+造数脚本的写法（新的业务链一律这样写；本文件的 ProjectFlow 是早期模板，保留兼容）：
+继承 common.flowbase.StageFlow，框架自动按「缓存 → 借现成 → 重造」取数据，完整示例见 common/flowbase.py 开头。
 
-    class FrameprotocolFlow:
-        STAGES = [("计划已审核", "plan_audited"), ("立项已提交", "project_submitted"), ...]
-        DEFAULTS = {"预算": 3000, "品目数": 2, "采购人": "xxx"}     # 一份能跑通的表单数据；make_data.py --set 只改几项
+    from common import miniui
+    from common.flowbase import StageFlow
 
-        def plan_audited(self, ctx=None):
-            ctx = ctx or Ctx()
-            if ctx.plan_guid:                                       # 已做过（--resume）就跳过
+    class GkzbFlow(StageFlow):                     # flows/gkzb_flow.py，对应 flows/业务流程.md 的「政府采购-公开招标」
+        STAGES = [("计划已审核", "plan_audited"), ("立项已提交", "project_submitted"), ("采购公告已发布", "notice_published")]
+        DEFAULTS = {"预算": 3000}
+
+        def plan_audited(self, ctx):               # 每个阶段：已做过就跳过；页面操作用 miniui；结果确认本地查库、测试环境列表页回读
+            if ctx.get("plan_guid"):
                 return ctx
-            page = self.page_as("agent")
-            miniui.goto(page, base + LIST_URL)
-            fr = miniui.find_frame(page, has="mini.get('datagrid')")
-            miniui.click_and_settle(page, fr, "新增")
-            form = miniui.find_frame(page, url="jihuashouli_add")
-            miniui.fill_form(form, {"shouliname": name, "yusuanprice": self.data["预算"], "caigoufs": ("4", "框架协议")})
-            miniui.click_and_settle(page, form, "保存")          # 确认框、成功提示自动点掉，报错会抛 PageRejected
-            ctx.plan_guid = self.confirm_row(LIST_URL, {"shouliname": name}, "cg_caigoujh", "shouliname")["rowguid"]
-            self.on_step("计划已审核", ctx)
+            ...
+            ctx["plan_guid"] = self.lookup_row("cg_caigoujh", "shouliname", name,
+                                               list_url=LIST_URL, match={"shouliname": name})["rowguid"]
             return ctx
 
-        def confirm_row(self, list_url, match, table, key):
-            # 每一步的结果确认：有数据库（本地）查库；没有数据库（测试环境）从列表页回读
-            if self.db is not None:
-                return self.db.query_one(f"SELECT * FROM {table} WHERE {key} = :v", v=match[key])
-            return miniui.wait_row(self.page_as("agent"), base + list_url, match)
+        def still_valid(self, stage, ctx):         # 必填：数据还在、状态对、没过期
+            ...
+
+        def find_existing(self, stage):            # 可选：去哪找现成能借的 AUTO_ 数据
+            ...
+
+用例里：ctx = data_at("采购公告已发布", flow="gkzb")；造新数据：python tools/make_data.py --flow gkzb --stage 采购公告已发布
 """
 import time
 from dataclasses import dataclass, field

@@ -110,3 +110,27 @@ def flow_page_as(browser, browser_context_args, auth_state):
     yield _get
     for ctx in contexts:
         ctx.close()
+
+
+@pytest.fixture
+def data_at(request, env, login_as):
+    """取某条业务链走到某阶段的数据，框架固定按「缓存 → 借现成 → 重造」（common/flowbase.py）：
+
+        ctx = data_at("采购公告已发布", flow="gkzb")                 # 只读用例
+        ctx = data_at("采购公告已发布", flow="gkzb", shared=False)   # 会改状态的用例：借一条没被占用的或重造
+
+    flow 是 flows/<flow>_flow.py 的短名，类要继承 common.flowbase.StageFlow 并实现 still_valid、find_existing。
+    测试环境（没有数据库）同样能用：still_valid / find_existing 走列表页回读。create_data: false 的环境跳过。"""
+    from common.datasets import DatasetStore
+    from common.flowbase import find_flow
+    if env.get("create_data", True) is False:
+        pytest.skip(f"环境 {env.get('_name')} 不允许新建数据（create_data: false），请用 test_data 登记的专用数据")
+    database = request.getfixturevalue("db") if env.get("db") else None
+    store = DatasetStore(env.get("_name", "local"))
+
+    def _get(stage, flow="project", shared=True):
+        cls = find_flow(flow)
+        page_as = lambda role="agent", **kw: request.getfixturevalue("flow_page_as")(role, **kw)  # noqa: E731
+        return cls(login_as, database, env, page_as=page_as).obtain(stage, shared=shared, store=store)
+
+    return _get
