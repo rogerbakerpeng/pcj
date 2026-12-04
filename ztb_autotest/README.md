@@ -57,7 +57,7 @@ ztb_autotest/
 ### 1. 复制与配置
 
 1. 把本目录复制到项目中（见「放在哪里」），可改名
-2. 填初始化配置：执行 `python tools/init_config.py` 生成 `初始化配置.txt`，用记事本填好源码路径、本地和测试环境的地址与账号密码，再执行一次，自动写进 `project.yaml` 和 `.env`（不用手改 `project.yaml`）
+2. 填初始化配置：执行 `python tools/init_config.py` 生成 `初始化配置.txt`，用记事本填好源码路径、本地和测试环境的地址与账号密码，以及「业务流程」（先做什么、后做什么、谁来做，两个环境不一样的标出来，写进 `flows/业务流程.md`，AI 造数按它的顺序走），再执行一次，自动写进 `project.yaml` 和 `.env`（不用手改 `project.yaml`）
 3. 运行环境检查并安装依赖：
 
 ```bash

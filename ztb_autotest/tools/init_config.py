@@ -5,6 +5,7 @@
 
 - 源码路径、地址、用户名 → project.yaml（保留原有注释）
 - 密码 → .env，变量名按环境区分（ZTB_PWD_LOCAL_AGENT、ZTB_PWD_TEST_AGENT、ZTB_DB_PWD）；project.yaml 里只写变量名
+- 「[业务流程]」一节 → flows/业务流程.md（按链合并，不覆盖 AI 在行尾加的更正标注）
 - 执行成功后清空 初始化配置.txt 里的密码；留空的项不改动已有配置，所以可以随时补填再执行
 - 本脚本由人执行：AI 不读 初始化配置.txt 和 .env
 """
@@ -55,6 +56,93 @@ def parse_txt(text):
             k, v = line.split("=", 1)
             data[section][k.strip()] = v.strip()
     return data
+
+
+FLOW_MD = ROOT / "flows" / "业务流程.md"
+FLOW_STEP = re.compile(r"^\+?\s*\d+(\.\d+)?\s*[.、．]\s*[^｜|]+([｜|].*)?$")
+
+
+def parse_flow_section(text):
+    """取「[业务流程]」一节的原文：{链名: [步骤行]}，以及格式提醒。# 开头的是说明和示例，跳过。"""
+    chains, warns, cur, inside = {}, [], None, False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if re.match(r"^\[(.+)\]$", s):
+            inside = s == "[业务流程]"
+            continue
+        if not inside or not s or s.startswith("#"):
+            continue
+        m = re.match(r"^=+\s*(.+?)\s*=+$", s) or re.match(r"^##\s*(.+)$", s)
+        if m:
+            cur = m.group(1).strip()
+            chains.setdefault(cur, [])
+            continue
+        if cur is None:
+            warns.append(f"业务流程：这一行不在任何「== 链名 ==」下面，忽略：{s}")
+            continue
+        s = s.replace("|", "｜")
+        if not FLOW_STEP.match(s):
+            warns.append(f"业务流程「{cur}」：这一行不是「序号. 步骤名｜谁做｜说明」格式，照原样保留：{s}")
+        chains[cur].append(s)
+    return chains, warns
+
+
+def _base(line):
+    """去掉 AI 标注（← 之后）后的人写内容，用来比对。"""
+    return line.split("←", 1)[0].rstrip()
+
+
+def merge_flow_md(chains, dry):
+    """把链合并进 flows/业务流程.md：新链追加；已有的链人写内容没变就不动；变了就按新内容替换，
+    人写内容没变的行保留 AI 标注，被改掉的行上的标注列出来提醒。返回 (changes, warns)。"""
+    changes, warns = [], []
+    if not chains:
+        return changes, warns
+    md = FLOW_MD.read_text(encoding="utf-8") if FLOW_MD.exists() else "# 业务流程清单\n"
+    parts = re.split(r"(?m)^(## .+)$", md)
+    head, blocks = parts[0], {}
+    order = []
+    for i in range(1, len(parts), 2):
+        name = parts[i][3:].strip()
+        body = [ln for ln in parts[i + 1].splitlines() if ln.strip()]
+        blocks[name] = body
+        order.append(name)
+    for name, lines in chains.items():
+        if name == "角色对照":
+            continue
+        if name not in blocks:
+            blocks[name] = lines
+            order.append(name)
+            changes.append(f"业务流程：新增业务链「{name}」（{len(lines)} 步）→ flows/业务流程.md")
+            continue
+        old = blocks[name]
+        old_steps = [ln for ln in old if not ln.lstrip().startswith("+")]
+        if [_base(x) for x in old_steps] == [_base(x) for x in lines]:
+            continue
+        notes = {_base(x): x for x in old}
+        added, prev = {}, None              # AI 插入的「+」行，跟在它原来前面那一行后面
+        for x in old:
+            if x.lstrip().startswith("+"):
+                added.setdefault(prev, []).append(x)
+            else:
+                prev = _base(x)
+        merged = list(added.pop(None, []))
+        for ln in lines:
+            merged.append(notes.get(ln, ln))
+            merged += added.pop(_base(ln), [])
+        merged += [x for rest in added.values() for x in rest]    # 前面那行被人改掉了，放到链尾
+        lost = [x for x in old if "←" in x and _base(x) not in {_base(y) for y in lines} and not x.lstrip().startswith("+")]
+        blocks[name] = merged
+        changes.append(f"业务流程：更新业务链「{name}」→ flows/业务流程.md")
+        for x in lost:
+            warns.append(f"业务流程「{name}」：这一行被你改掉了，上面 AI 的标注一并去掉，请确认：{x}")
+    out = head.rstrip("\n") + "\n"
+    for name in order:
+        out += f"\n## {name}\n\n" + "\n".join(blocks[name]) + "\n"
+    if not dry and changes:
+        FLOW_MD.parent.mkdir(parents=True, exist_ok=True)
+        FLOW_MD.write_text(out, encoding="utf-8")
+    return changes, warns
 
 
 def split_account(value):
@@ -324,6 +412,10 @@ def main():
     data = parse_txt(text)
     lines = PROJECT.read_text(encoding="utf-8").splitlines()
     changes, secrets, warns = build(data, lines)
+    chains, fwarns = parse_flow_section(text)
+    fchanges, fwarns2 = merge_flow_md(chains, a.dry_run)
+    changes += fchanges
+    warns += fwarns + fwarns2
 
     print("初始化配置" + ("（预览，不改文件）" if a.dry_run else "") + "\n")
     for c in changes:
@@ -339,6 +431,9 @@ def main():
         return 0
 
     new_text = "\n".join(lines) + "\n"
+    if new_text == PROJECT.read_text(encoding="utf-8") and not secrets:
+        print("\n业务流程已写入 flows/业务流程.md。")
+        return 0
     import yaml
     try:
         yaml.safe_load(new_text)
