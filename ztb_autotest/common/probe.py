@@ -94,10 +94,7 @@ def _login(browser, env_name, role):
     if fresh:
         ctx = browser.new_context(storage_state=str(auth))
         page = ctx.new_page()
-        try:
-            page.goto(base_url, wait_until="domcontentloaded", timeout=45000)
-        except Exception:  # noqa: BLE001
-            pass
+        _open(page, base_url)
         if not _on_login_page(page):
             return ctx, page
         ctx.close()
@@ -110,6 +107,24 @@ def _login(browser, env_name, role):
     auth.parent.mkdir(parents=True, exist_ok=True)
     ctx.storage_state(path=str(auth))
     return ctx, page
+
+
+def _open(page, url, tries=3, wait_s=10):
+    """打开首页，打不开（如测试环境偶发 TLS 被断 ERR_CONNECTION_CLOSED）隔 wait_s 秒重试；
+    都不行抛 RuntimeError 说「环境打不开」，不让探针停在 about:blank 上被误判成页面对象有问题。"""
+    last = ""
+    for i in range(tries):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            if not (page.url or "").startswith(("about:", "chrome-error:")):
+                return
+            last = page.url
+        except Exception as e:  # noqa: BLE001
+            last = f"{type(e).__name__}: {str(e).splitlines()[0][:120]}"
+        if i < tries - 1:
+            print(f"[探针] 打不开 {url}（{last}），{wait_s} 秒后重试（{i + 2}/{tries}）")
+            page.wait_for_timeout(wait_s * 1000)
+    raise RuntimeError(f"环境打不开：{url}（试了 {tries} 次，最后一次：{last}）。先用 ztb tools/preflight.py --env <环境> 确认，不是页面对象的问题")
 
 
 def _on_login_page(page):

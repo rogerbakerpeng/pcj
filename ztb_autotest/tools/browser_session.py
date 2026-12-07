@@ -89,6 +89,38 @@ def _executable(p):
     return p.chromium.executable_path
 
 
+def _spawn(args):
+    """启动浏览器进程，返回 pid。
+    Windows 上由 PowerShell 的 Start-Process 启动：一台公司电脑上，从 Python 子进程直接启动 Chrome 会立即退出
+    （退出码 0x80000003，各种 creationflags 都一样），用 PowerShell 启动就正常，而且浏览器不随 Python 退出。"""
+    if os.name == "nt":
+        def q(s):
+            return "'" + str(s).replace("'", "''") + "'"
+        cmd = (f"$p = Start-Process -FilePath {q(args[0])} -ArgumentList @({', '.join(q(a) for a in args[1:])}) -PassThru; "
+               "Write-Output $p.Id")
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                           capture_output=True, text=True, timeout=60)
+        try:
+            return int((r.stdout or "").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            print(f"PowerShell 启动浏览器失败：{(r.stderr or r.stdout or '').strip()[:300]}")
+            return None
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return proc.pid
+
+
+def _kill(pid):
+    if not pid:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
+        else:
+            os.kill(pid, 9)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def set_window(page, state):
     """用浏览器协议改窗口状态：minimized / normal。--start-minimized 常被忽略，这个办法可靠。"""
     try:
@@ -125,18 +157,13 @@ def start(env_name, role, mode):
         if mode == "minimized":
             args.append("--start-minimized")
         args.append("about:blank")
-        flags = {}
-        if os.name == "nt":
-            flags["creationflags"] = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        else:
-            flags["start_new_session"] = True
-        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+        pid = _spawn(args)
         for _ in range(60):
             if alive(port):
                 break
             time.sleep(0.5)
         else:
-            proc.kill()
+            _kill(pid)
             print("浏览器没有启动起来（远程调试端口不通）。")
             return 1
         browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
@@ -155,7 +182,7 @@ def start(env_name, role, mode):
             set_window(page, "minimized")
         browser.close()   # 只断开连接，浏览器进程继续运行
     data = load_sessions()
-    data[f"{env_name}_{role}"] = {"port": port, "pid": proc.pid, "env": env_name, "role": role, "mode": mode,
+    data[f"{env_name}_{role}"] = {"port": port, "pid": pid, "env": env_name, "role": role, "mode": mode,
                                   "home": home, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
     save_sessions(data)
     print(f"已启动常驻会话 {env_name}_{role}：端口 {port}，窗口{ {'minimized': '最小化', 'normal': '正常', 'headless': '无界面'}[mode] }，"
