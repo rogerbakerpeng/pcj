@@ -45,10 +45,10 @@
   "docs/交互点清单模板.md": "7c8648c3d63fb680db77c0c5e0435cbbf27629023e96a769e8bee2ef5b0e2ae7",
   "docs/参考脚本/README.md": "ba3ee91f44fc88b5a3659f4f0b5271b8ccec57e4625236839625819f1c6f530f",
   "docs/参考脚本/kjxy_flow.py": "7ea93a934e953f2ea484635e960cfbcbcf768142e0d136868e3036658b527457",
-  "docs/各阶段提示词.md": "c030da7e8741bf6ba5523c9ec0631d77b6ad299e45e4a5ef896983b5e0136f66",
+  "docs/各阶段提示词.md": "be7d5d6fdbd378c362adf950be96ce526dda6668a0007ed167b2f9bfdf798c9f",
   "docs/改进建议.md": "c75f9b1c74203c782daa2bdde6302f76faea93723c045e308468749c863e9ee8",
   "docs/新点页面经验.md": "0e088105d904e6b01dba942ae01cf7d8131e13c7f6c447609b7ec0f147c6068a",
-  "docs/框架升级.md": "a789466bc0b79ad777685f338167d638537af10708d430f07415d05a32bcd374",
+  "docs/框架升级.md": "26e7b35df38003e71d9c121bccf9f9b9a7bb1fb0f0a7e7dfbfbced6c31a24eb1",
   "docs/模板/03_验收记录模板.md": "182d2394982040444214e2862031a155661363a430da6490cd79b7f41a9c6b2a",
   "docs/模板/初始化配置模板.txt": "e1eeda7e86f5578372a348c756e24fe23cb4de7fe2c5caef893654f35fd685cb",
   "docs/流程图.md": "c953975fb766213f116aa31d8653136874e9cbfcff6cb6224ecfcd74b765c3ab",
@@ -64,7 +64,7 @@
   "flows/project_flow.py": "12fc855edfc0aec290c1d71623e115c7603015f801428fe44e391e0dbb9f6e00",
   "flows/业务流程.md": "b1dcdfa3a9ba064511a22ae43627cae8e70abc6bc62a89877f422d3371fd9f47",
   "flows/造数能力.md": "15937b40f79280482d9d25f8940ca019e451fc98affed68e510ee763db0a7a76",
-  "framework.yaml": "78718e824a778a259e6f083eecff5b71a249afbf529ecdc6021e736ee42e29a0",
+  "framework.yaml": "e579738db34a3fc0e8e04b730115bdd1dd1d514e65d06fb11b9f75bd9457a41e",
   "mocks/README.md": "3540fa7d7022ef4e5d1291129f7f9ca1866f50bd86bb523a4f4ae7c8ceef93cc",
   "mocks/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "mocks/eval_mock_server.py": "050f1365943f079f13692d987d976b2e8466ee989b7877f88ba6c0d2b55d1ad2",
@@ -138,5 +138,5 @@
   "用例库/README.md": "7d83a4abe796d98126ee215d49ffd4adda397095051cdef880c3705f60bf5276",
   "项目规则.md": "b52ca3410c777fca4ef2946c6b82319630b5e020e20a0f7c719f9a7dcd49149e"
  },
- "version": "2026.12.07.2"
+ "version": "2026.12.07.3"
 }
