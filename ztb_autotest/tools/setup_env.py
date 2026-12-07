@@ -62,7 +62,7 @@ def check_python():
                 ok(f"自带运行环境 runtime/（Python {info.get('python')}，打包于 {info.get('built_at', '')[:10]}）")
             else:
                 warn(f"自带运行环境 runtime/ 过期了：requirements.txt 改过（打包于 {info.get('built_at', '')[:10]}），"
-                     "请维护人重新执行 python tools/build_runtime.py 出新包；临时可用 ztb -m pip install -r requirements.txt 补装")
+                     "请维护人重新打包并上传到 Release 后执行 ztb --get-runtime 更新；临时可用 ztb -m pip install -r requirements.txt 补装")
         except Exception as e:  # noqa: BLE001
             warn(f"runtime/ 里缺 VERSION.json 或读不了（{type(e).__name__}），不是用 tools/build_runtime.py 打的包？")
         if not using_rt:
@@ -107,7 +107,7 @@ def check_packages():
     missing = [pip for mod, pip in PACKAGES.items() if importlib.util.find_spec(mod) is None]
     if missing:
         warn("缺少：" + ", ".join(missing))
-        warn("安装：pip install -r requirements.txt ；或者用维护人打好的运行环境包（解压到本目录的 runtime/，之后用 ztb 执行命令，不用装 Python）")
+        warn("安装：pip install -r requirements.txt ；或者执行 ztb --get-runtime 下载打好的运行环境包（之后用 ztb 执行命令，不用装 Python）")
     else:
         ok("依赖已齐全")
 

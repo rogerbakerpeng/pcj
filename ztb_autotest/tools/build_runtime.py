@@ -9,7 +9,10 @@
     python tools/build_runtime.py --with-chromium                   # 顺带打包 Playwright 自带的浏览器（约 +150MB，一般不需要）
 
 产物：dist/ztb_runtime_py<版本>_<日期>.zip（约 80～120 MB），里面是 runtime/ 目录。
-发给大家：解压到 ztb_autotest 目录下（得到 ztb_autotest/runtime/python/python.exe），之后命令一律用 ztb：
+发布：在框架仓库 GitHub 页面 → Releases → 新建，tag 填 runtime-py<版本>-<日期>（必须 runtime- 开头），附件传这个 zip。
+     不要把 zip 提交进 Git（仓库会永久变大，超过 100 MB 还推不上去）。
+大家使用：在 ztb_autotest 目录执行 ztb --get-runtime，自动下载最新的运行环境包并解压到 runtime/（只用系统自带的 PowerShell）；
+     或者手工把 zip 解压到 ztb_autotest 目录下（得到 ztb_autotest/runtime/python/python.exe）。之后命令一律用 ztb：
 
     ztb tools/init_config.py          （Windows 命令行；Git Bash 里写 ./ztb）
 

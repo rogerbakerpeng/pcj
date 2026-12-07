@@ -6,6 +6,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 cd "$ROOT" || exit 1
 if [ $# -eq 0 ]; then set -- tools/setup_env.py --no-git; fi
+if [ "$1" = "--get-runtime" ]; then
+  if command -v powershell.exe >/dev/null 2>&1; then
+    script="$ROOT/tools/get_runtime.ps1"; command -v cygpath >/dev/null 2>&1 && script="$(cygpath -w "$script")"
+    exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script" "${2:-}"
+  fi
+  echo "[ztb] 运行环境包只适用于 Windows；Linux / macOS 请直接安装 Python 3.9+ 并 pip install -r requirements.txt" >&2
+  exit 1
+fi
 if [ -f "$ROOT/runtime/python/python.exe" ]; then
   if [ -d "$ROOT/runtime/ms-playwright" ]; then
     if command -v cygpath >/dev/null 2>&1; then
@@ -20,5 +28,5 @@ if command -v py >/dev/null 2>&1; then exec py -3 "$@"; fi
 for c in python3 python; do
   if command -v "$c" >/dev/null 2>&1 && "$c" -c "import sys" >/dev/null 2>&1; then exec "$c" "$@"; fi
 done
-echo "[ztb] 没找到可用的 Python：把运行环境包 ztb_runtime_*.zip 解压到本目录（得到 runtime/python/python.exe），或安装 Python 3.9 及以上" >&2
+echo "[ztb] 没找到可用的 Python：执行 ./ztb --get-runtime 自动下载运行环境包（Windows），或安装 Python 3.9 及以上" >&2
 exit 9009
