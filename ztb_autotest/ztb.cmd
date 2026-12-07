@@ -10,6 +10,12 @@ rem 注意：全部参数原样交给 Python，下面不用括号代码块包住
 set "ZTB_ROOT=%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
+rem 临时目录放到工程自己的 .runtime\tmp：有的公司电脑不让浏览器驱动在系统临时目录建文件（EPERM mkdtemp）；设 ZTB_KEEP_TEMP=1 保留系统的
+if /i "%ZTB_KEEP_TEMP%"=="1" goto keeptemp
+if not exist "%ZTB_ROOT%.runtime\tmp" mkdir "%ZTB_ROOT%.runtime\tmp" >nul 2>nul
+set "TEMP=%ZTB_ROOT%.runtime\tmp"
+set "TMP=%ZTB_ROOT%.runtime\tmp"
+:keeptemp
 if /i "%~1"=="--get-runtime" goto getrt
 set "ZTB_RUN="
 if exist "%ZTB_ROOT%runtime\python\python.exe" set ZTB_RUN="%ZTB_ROOT%runtime\python\python.exe"

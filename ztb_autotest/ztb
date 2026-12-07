@@ -5,6 +5,14 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 cd "$ROOT" || exit 1
+# Windows（Git Bash）上临时目录放到工程自己的 .runtime/tmp：有的公司电脑不让浏览器驱动在系统临时目录建文件
+if [ -f "$ROOT/runtime/python/python.exe" ] || [ -n "$WINDIR" ]; then
+  if [ "${ZTB_KEEP_TEMP:-}" != "1" ]; then
+    mkdir -p "$ROOT/.runtime/tmp"
+    t="$ROOT/.runtime/tmp"; command -v cygpath >/dev/null 2>&1 && t="$(cygpath -w "$t")"
+    export TEMP="$t" TMP="$t"
+  fi
+fi
 if [ $# -eq 0 ]; then set -- tools/setup_env.py --no-git; fi
 if [ "$1" = "--get-runtime" ]; then
   if command -v powershell.exe >/dev/null 2>&1; then

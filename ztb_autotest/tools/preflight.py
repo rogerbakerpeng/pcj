@@ -44,7 +44,9 @@ _console_utf8()
 
 
 def _symbols():
-    """命令行能显示 ✔ ✘ 就用符号，否则（如 Windows GBK 命令行）用文字。"""
+    """命令行能显示 ✔ ✘ 就用符号，否则用文字。Windows 命令行即使切到 UTF-8，默认字体也画不出 ✔ ✘（显示成方框），一律用文字。"""
+    if os.name == "nt":
+        return "[通过]", "[不通过]", "[提示]"
     try:
         "✔✘－".encode(sys.stdout.encoding or "utf-8")
         return "✔", "✘", "－"
@@ -113,9 +115,39 @@ def check_service(env):
         except urllib.error.HTTPError as e:
             record(True, key, f"可访问（HTTP {e.code}）")       # 有响应就说明服务在
         except Exception as e:  # noqa: BLE001
-            record(False, key, f"无法访问：{type(e).__name__}", "确认本地工程已启动、地址和端口正确")
+            reason = str(getattr(e, "reason", e))[:100]
+            ok, how = _browser_reachable(url)
+            if ok:
+                record(True, key, f"浏览器能打开（{how}）；脚本直连不通（{reason}），多半是公司代理或证书，不影响页面用例")
+            elif env.get("_name", "local") == "local":
+                record(False, key, f"无法访问：{reason}", "确认本地工程已启动、地址和端口正确")
+            else:
+                record(False, key, f"无法访问：{reason}",
+                       "在这台电脑的浏览器里打开这个地址试试：打得开 → 把截图和本条信息发给框架维护人；"
+                       "打不开 → 确认地址、是否要连 VPN 或公司内网")
     if not found:
         record(None, "未配置服务地址")
+
+
+def _browser_reachable(url):
+    """脚本直连不通时，用浏览器再试一次（浏览器走系统代理、忽略证书问题）。返回 (能否打开, 说明)。"""
+    try:
+        from playwright.sync_api import sync_playwright
+
+        from common import browser as bc
+        with sync_playwright() as p:
+            choice = bc.load_choice() or bc.choose(p.chromium.executable_path)
+            kwargs = {"headless": True}
+            if choice.get("channel"):
+                kwargs["channel"] = choice["channel"]
+            b = p.chromium.launch(**kwargs)
+            page = b.new_context(ignore_https_errors=True).new_page()
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            title = (page.title() or "")[:30]
+            b.close()
+            return True, f"HTTP {resp.status if resp else '?'}，页面标题「{title}」"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {str(e)[:80]}"
 
 
 def check_db(env):
@@ -163,8 +195,13 @@ def check_browser():
     except EnvNotConfigured as e:
         record(False, "没有可用的浏览器", str(e), "由人安装一次：python -m playwright install chromium，或安装 Chrome")
     except Exception as e:  # noqa: BLE001
-        record(False, "浏览器启动失败", f"{type(e).__name__}: {str(e)[:120]}",
-               "本机 Chrome 版本过新时升级 playwright；或由人执行 python -m playwright install chromium")
+        msg = f"{type(e).__name__}: {str(e)[:160]}"
+        if "EPERM" in msg or "operation not permitted" in msg or "Access is denied" in msg or "拒绝访问" in msg:
+            fix = ("浏览器驱动写文件或启动程序被拒，多半是安全软件拦截：用 ztb 执行命令（临时目录已改到 .runtime/tmp）；"
+                   "仍不行就在安全软件里信任 ztb_autotest 目录（含 runtime 下的 node.exe），或找 IT 放行")
+        else:
+            fix = "本机 Chrome 版本过新时升级 playwright；或由人执行 python -m playwright install chromium"
+        record(False, "浏览器启动失败", msg, fix)
 
 
 def common_methods_status():
