@@ -1,16 +1,17 @@
 @echo off
-chcp 65001 >nul
 setlocal
-rem ---- 上面两行必须保持纯英文、放在最前：cmd 先按系统编码（GBK）读文件，切到 UTF-8 之后中文注释才不会被读乱 ----
-rem ztb_autotest 统一入口：优先用自带的免安装运行环境（runtime\python），没有再用电脑上装的 Python
-rem 用法：ztb tools/init_config.py    ztb tools/run_req.py --req xxx --env local    ztb -m common.db --env local "SELECT 1"
-rem 不带参数：运行环境检查（tools/setup_env.py）。命令里的相对路径都相对 ztb_autotest 目录
-rem 第一次用、还没有 runtime：ztb --get-runtime  自动下载运行环境包并解压（只用系统自带的 PowerShell，不需要 Python）
-rem 注意：全部参数原样交给 Python，下面不用括号代码块包住参数，免得参数里的括号（如 SQL 的 count）打断批处理；注释里也不要写百分号变量
+rem ztb_autotest launcher. Keep this file ASCII-only: cmd.exe misreads non-ASCII lines in .cmd files
+rem (a line gets cut and run as a command), whatever the code page. Docs in Chinese: README.md.
+rem   ztb                      environment check (tools/setup_env.py)
+rem   ztb tools/xxx.py ...     run a framework script; paths are relative to ztb_autotest
+rem   ztb -m common.db ...     run a module
+rem   ztb --get-runtime [zip]  download / install the portable runtime into runtime\ (PowerShell only)
+rem Prefers runtime\python\python.exe, then the py launcher, then a real python on PATH.
+rem Arguments are passed through untouched; never wrap them in parenthesized blocks.
 set "ZTB_ROOT=%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
-rem 临时目录放到工程自己的 .runtime\tmp：有的公司电脑不让浏览器驱动在系统临时目录建文件（EPERM mkdtemp）；设 ZTB_KEEP_TEMP=1 保留系统的
+rem Temp dir inside the project: some company PCs forbid the browser driver to write the system temp (EPERM mkdtemp).
 if /i "%ZTB_KEEP_TEMP%"=="1" goto keeptemp
 if not exist "%ZTB_ROOT%.runtime\tmp" mkdir "%ZTB_ROOT%.runtime\tmp" >nul 2>nul
 set "TEMP=%ZTB_ROOT%.runtime\tmp"
@@ -25,11 +26,10 @@ where py >nul 2>nul && set "ZTB_RUN=py -3"
 if defined ZTB_RUN goto run
 python -c "import sys" >nul 2>nul && set "ZTB_RUN=python"
 if defined ZTB_RUN goto run
-echo [ztb] 没找到可用的 Python：
-echo [ztb]   推荐：执行 ztb --get-runtime 自动下载运行环境包（约 80 MB），不用安装 Python
-echo [ztb]   或者：把拿到的运行环境包 ztb_runtime_*.zip 解压到本目录（得到 runtime\python\python.exe）
-echo [ztb]   或者：安装 Python 3.9 及以上（安装时勾选 Add python.exe to PATH）
-echo [ztb]   注意：只有「应用商店」占位的 python 不算，要真正安装
+echo [ztb] No usable Python found.
+echo [ztb]   Recommended: run "ztb --get-runtime" to download the portable runtime (about 80 MB, no install needed),
+echo [ztb]   or unzip ztb_runtime_*.zip into this folder (you get runtime\python\python.exe),
+echo [ztb]   or install Python 3.9+ (tick "Add python.exe to PATH"). The Microsoft Store stub does not count.
 exit /b 9009
 
 :getrt
