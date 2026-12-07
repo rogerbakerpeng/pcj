@@ -12,3 +12,7 @@ samples/files/**/*.zbj
 .framework/pending/
 # 初始化配置含密码（执行 tools/init_config.py 后密码会清空），不提交
 初始化配置.txt
+# 免安装运行环境（解压运行环境包得到，体积大、只适用 Windows）和打包产物，不提交
+runtime/
+build/
+dist/

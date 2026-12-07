@@ -57,15 +57,20 @@ ztb_autotest/
 ### 1. 复制与配置
 
 1. 把本目录复制到项目中（见「放在哪里」），可改名
-2. 填初始化配置：执行 `python tools/init_config.py` 生成 `初始化配置.txt`，用记事本填好源码路径、本地和测试环境的地址与账号密码，以及「业务流程」（先做什么、后做什么、谁来做，两个环境不一样的标出来，写进 `flows/业务流程.md`，AI 造数按它的顺序走），再执行一次，自动写进 `project.yaml` 和 `.env`（不用手改 `project.yaml`）
+   - **不想装 Python**：把维护人打好的运行环境包 `ztb_runtime_*.zip` 解压到本目录（得到 `runtime/python/python.exe`），之后所有命令把 `python` 换成 `ztb`（Windows 命令行；Git Bash 里写 `./ztb`），例如 `ztb tools/init_config.py`。不用装 Python、不用 pip、不用联网装依赖
+   - 没有运行环境包时 `ztb` 会用电脑上装的 Python，所以**统一用 `ztb` 也没坏处**
+2. 填初始化配置：执行 `python tools/init_config.py`（或 `ztb tools/init_config.py`）生成 `初始化配置.txt`，用记事本填好源码路径、本地和测试环境的地址与账号密码，以及「业务流程」（先做什么、后做什么、谁来做，两个环境不一样的标出来，写进 `flows/业务流程.md`，AI 造数按它的顺序走），再执行一次，自动写进 `project.yaml` 和 `.env`（不用手改 `project.yaml`）
 3. 运行环境检查并安装依赖：
 
 ```bash
 cd ztb_autotest
-python tools/setup_env.py                 # git 已有仓库则跳过；有 git 未初始化则自动初始化；没有 git 也能用
-pip install -r requirements.txt
+ztb                                       # 带了运行环境包：直接检查，依赖已经齐了
+python tools/setup_env.py                 # 没带运行环境包：git 已有仓库则跳过；有 git 未初始化则自动初始化；没有 git 也能用
+pip install -r requirements.txt           #   并安装依赖
 # 浏览器不用单独安装：自动使用 Playwright 自带的 Chromium，没有则用本机 Chrome 或 Edge
 ```
+
+**运行环境包怎么来（维护人做一次）**：在一台能上网的电脑上执行 `python tools/build_runtime.py`（国内网络加 `--mirror cn`，公司内网源用 `--index-url`），生成 `dist/ztb_runtime_py<版本>_<日期>.zip`（约 80～120 MB），放共享盘或 GitHub Release 发给大家。`requirements.txt` 没变就不用重打；变了，`ztb` 检查时会提示「运行环境过期」。`runtime/` 不提交进 Git。
 
 **口令不写进文件**，一律用环境变量：
 - 账号密码：`ZTB_PWD_` + 环境名大写 + `_` + 角色名大写，例如 PowerShell `$env:ZTB_PWD_TEST_AGENT="xxx"`；本地和测试环境分开设

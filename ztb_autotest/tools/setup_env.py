@@ -1,6 +1,6 @@
 """环境检查与初始化（Windows / Linux / macOS 通用）。
 
-用法：在 ztb_autotest 根目录执行
+用法：在 ztb_autotest 根目录执行（带了运行环境包时用 ztb，不带参数的 ztb 就是这个检查）
     python tools/setup_env.py            检查环境；有 git 时自动初始化仓库
     python tools/setup_env.py --no-git   只检查，不做 git 初始化
 
@@ -50,6 +50,23 @@ def run(cmd):
 
 def check_python():
     print("1. Python")
+    rt = ROOT / "runtime"
+    using_rt = Path(sys.executable).resolve().is_relative_to(rt.resolve()) if rt.exists() else False
+    if (rt / "python" / "python.exe").exists():
+        try:
+            import json
+            info = json.loads((rt / "VERSION.json").read_text(encoding="utf-8"))
+            sys.path.insert(0, str(ROOT / "tools"))
+            from build_runtime import requirements_hash
+            if info.get("requirements_hash") == requirements_hash():
+                ok(f"自带运行环境 runtime/（Python {info.get('python')}，打包于 {info.get('built_at', '')[:10]}）")
+            else:
+                warn(f"自带运行环境 runtime/ 过期了：requirements.txt 改过（打包于 {info.get('built_at', '')[:10]}），"
+                     "请维护人重新执行 python tools/build_runtime.py 出新包；临时可用 ztb -m pip install -r requirements.txt 补装")
+        except Exception as e:  # noqa: BLE001
+            warn(f"runtime/ 里缺 VERSION.json 或读不了（{type(e).__name__}），不是用 tools/build_runtime.py 打的包？")
+        if not using_rt:
+            warn("当前没用自带运行环境：请用 ztb（Git Bash 里 ./ztb）执行命令，而不是 python")
     v = sys.version_info
     if v >= (3, 9):
         ok(f"Python {v.major}.{v.minor}.{v.micro}")
@@ -90,7 +107,7 @@ def check_packages():
     missing = [pip for mod, pip in PACKAGES.items() if importlib.util.find_spec(mod) is None]
     if missing:
         warn("缺少：" + ", ".join(missing))
-        warn("安装：pip install -r requirements.txt ；UI 用例还需 playwright install chromium")
+        warn("安装：pip install -r requirements.txt ；或者用维护人打好的运行环境包（解压到本目录的 runtime/，之后用 ztb 执行命令，不用装 Python）")
     else:
         ok("依赖已齐全")
 

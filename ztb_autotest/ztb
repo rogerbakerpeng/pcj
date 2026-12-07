@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# ztb_autotest 统一入口（Git Bash / Linux / macOS）：优先用自带的免安装运行环境（runtime/python），没有再用电脑上装的 Python
+# 用法：./ztb tools/init_config.py    ./ztb tools/run_req.py --req xxx --env local    ./ztb -m common.db --env local "SELECT 1"
+# 不带参数：运行环境检查。命令里的相对路径都相对 ztb_autotest 目录
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+cd "$ROOT" || exit 1
+if [ $# -eq 0 ]; then set -- tools/setup_env.py --no-git; fi
+if [ -f "$ROOT/runtime/python/python.exe" ]; then
+  if [ -d "$ROOT/runtime/ms-playwright" ]; then
+    if command -v cygpath >/dev/null 2>&1; then
+      export PLAYWRIGHT_BROWSERS_PATH="$(cygpath -w "$ROOT/runtime/ms-playwright")"
+    else
+      export PLAYWRIGHT_BROWSERS_PATH="$ROOT/runtime/ms-playwright"
+    fi
+  fi
+  exec "$ROOT/runtime/python/python.exe" "$@"
+fi
+if command -v py >/dev/null 2>&1; then exec py -3 "$@"; fi
+for c in python3 python; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c "import sys" >/dev/null 2>&1; then exec "$c" "$@"; fi
+done
+echo "[ztb] 没找到可用的 Python：把运行环境包 ztb_runtime_*.zip 解压到本目录（得到 runtime/python/python.exe），或安装 Python 3.9 及以上" >&2
+exit 9009
