@@ -1,11 +1,12 @@
 @echo off
+chcp 65001 >nul
+setlocal
+rem ---- 上面两行必须保持纯英文、放在最前：cmd 先按系统编码（GBK）读文件，切到 UTF-8 之后中文注释才不会被读乱 ----
 rem ztb_autotest 统一入口：优先用自带的免安装运行环境（runtime\python），没有再用电脑上装的 Python
 rem 用法：ztb tools/init_config.py    ztb tools/run_req.py --req xxx --env local    ztb -m common.db --env local "SELECT 1"
 rem 不带参数：运行环境检查（tools/setup_env.py）。命令里的相对路径都相对 ztb_autotest 目录
-rem 第一次用、还没有 runtime\：ztb --get-runtime  自动下载运行环境包并解压（只用系统自带的 PowerShell，不需要 Python）
-rem 注意：参数原样交给 Python，下面不用括号代码块包住 %*，免得参数里的括号（如 SQL 的 count(*)）打断批处理
-setlocal
-chcp 65001 >nul
+rem 第一次用、还没有 runtime：ztb --get-runtime  自动下载运行环境包并解压（只用系统自带的 PowerShell，不需要 Python）
+rem 注意：全部参数原样交给 Python，下面不用括号代码块包住参数，免得参数里的括号（如 SQL 的 count）打断批处理；注释里也不要写百分号变量
 set "ZTB_ROOT=%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
