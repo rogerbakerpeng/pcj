@@ -9,13 +9,14 @@
         STAGES = [("计划已审核", "plan_audited"), ("立项已提交", "project_submitted"), ..., ("采购公告已发布", "notice_published")]
         DEFAULTS = {"预算": 3000}                       # 一份能跑通的表单数据（make_data --set 只改几项）
 
-        # ① 每个阶段怎么造（必填）：已做过就跳过，走完 self.on_step 存进度
+        # ① 每个阶段怎么造（必填）：只做这一步。前面的阶段由框架按 STAGES 顺序先跑，每走完一个自动存进度
         def notice_published(self, ctx):
-            ctx = self.run_stage("场地预约已审核", ctx)  # 先确保前一阶段
-            if ctx.get("notice_guid"):
+            if ctx.get("notice_guid"):                   # 做过就跳过（--resume、中途失败重跑时）
                 return ctx
             ...页面操作（common.miniui）...
-            ctx["notice_guid"] = ...
+            ctx["notice_guid"] = ...                     # 保存成功后立刻记下编号，再去回读：回读失败重跑时不会再造一条
+            self.checkpoint(ctx)                         # 一步里有多次保存时，每次保存后存一下进度（可选）
+            ...列表页回读确认...
             return ctx
 
         # ② 数据还能不能用（必填，借用和复用缓存都靠它）：在、状态对、没过期、没被占用
@@ -81,18 +82,37 @@ class StageFlow:
         return [n for n, _ in self.STAGES]
 
     def run_stage(self, stage, ctx=None):
-        """执行某个阶段的方法（方法里先调用前一阶段，已做过的步骤自己跳过）。"""
+        """执行一个阶段的方法，走完记进 ctx["_done"] 并存进度；已记为做完的直接跳过。
+        旧写法（阶段方法里先 self.run_stage(前一阶段)）照样能用：前一阶段已做完就直接返回。"""
         names = self.stage_names()
         if stage not in names:
             raise ValueError(f"{type(self).__name__} 没有阶段「{stage}」，已有：{names}")
         ctx = ctx if ctx is not None else {}
-        ctx = getattr(self, dict(self.STAGES)[stage])(ctx)
+        done = ctx.setdefault("_done", [])
+        if stage in done:
+            return ctx
+        self._current = stage
+        out = getattr(self, dict(self.STAGES)[stage])(ctx)
+        if out is not None and out is not ctx:     # 方法返回了新字典：合并回同一个 ctx，失败时 make_data 能存下已有的部分
+            ctx.update(out)
+        if stage not in done:
+            done.append(stage)
         self.on_step(stage, ctx)
         return ctx
 
     def reach(self, stage, ctx=None):
-        """从头造到 stage；ctx 是上次没造完的进度时接着走。"""
-        return self.run_stage(stage, ctx)
+        """从头造到 stage：按 STAGES 顺序逐个阶段执行，每走完一个存一次进度；ctx 是上次没造完的进度时接着走。"""
+        names = self.stage_names()
+        if stage not in names:
+            raise ValueError(f"{type(self).__name__} 没有阶段「{stage}」，已有：{names}")
+        ctx = ctx if ctx is not None else {}
+        for name in names[:names.index(stage) + 1]:
+            ctx = self.run_stage(name, ctx)
+        return ctx
+
+    def checkpoint(self, ctx):
+        """阶段中途存一次进度（如保存成功、拿到编号后），失败后 --resume 不会把已保存的再造一遍。"""
+        self.on_step(f"{getattr(self, '_current', '?')}（进行中）", ctx)
 
     def obtain(self, stage, shared=True, store=None, reuse=True):
         """按「缓存 → 借现成 → 重造」取到某阶段的数据。shared=False 时借来或造出的数据记为占用，别的用例不再借。"""

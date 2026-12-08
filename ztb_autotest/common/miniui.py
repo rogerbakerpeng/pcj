@@ -269,7 +269,9 @@ _FILL_JS = r"""(values) => {
   for (const [id, v] of Object.entries(values)) {
     const c = mini.get(id);
     if (!c) { res[id] = 'NO_CTRL'; continue; }
-    const [val, text] = Array.isArray(v) ? v : [v, null];
+    let [val, text] = Array.isArray(v) ? v : [v, null];
+    // 日期控件给字符串 '2026-01-31'（或带时间）时转成 Date：有的页面 setValue 字符串不生效，必填校验会报「xx必填」
+    if (/date/i.test(c.type || '') && typeof val === 'string' && /^\d{4}-\d{1,2}-\d{1,2}/.test(val)) val = new Date(val.replace(/-/g, '/'));
     try { c.setValue(val); if (text !== null && c.setText) c.setText(text); c.doValueChanged && c.doValueChanged(); res[id] = String(c.getValue()); }
     catch (e) { res[id] = 'ERR:' + e.message; }
   }
@@ -279,6 +281,8 @@ _FILL_JS = r"""(values) => {
 
 def fill_form(frame, values, check=True, validate=None):
     """按控件 id 填表：values = {id: 值} 或 {id: (值, 显示文字)}（下拉、弹出选择框要同时给显示文字）。
+    日期控件直接给 '2026-01-31' 字符串，自动转成日期；**一张表的所有控件（含日期）放在一次调用里**，填完才校验，
+    不要先填文本再单独填日期——先填的那次会因为日期还空着报「xx必填」。
     注意 setValue 不触发 onblur：页面靠 onblur 计算的字段（如 单价×数量=金额）要自己算好一起填。
     check=True 时顺带 validate()，不通过抛 PageRejected。返回 {id: 填后的值}。"""
     res = eval_js(frame, _FILL_JS, {k: list(v) if isinstance(v, tuple) else v for k, v in values.items()})

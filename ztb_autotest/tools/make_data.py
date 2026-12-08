@@ -141,14 +141,27 @@ def main():
         flow = cls(login_as=None, db=db, env=env, page_as=page_as)
         flow.data = {**getattr(cls, "DEFAULTS", {}), **parse_sets(a.set)}
         _prev_step = flow.on_step
-        flow.on_step = lambda step, c: (save(step, c), _prev_step(step, c))      # 流程每走完一步调用 self.on_step(步骤名, ctx) 存进度（可选）
+        last = {"done": None, "ctx": ctx}
+
+        def on_step(step, c):
+            if not str(step).endswith("（进行中）"):
+                last["done"] = step
+            last["ctx"] = c
+            save(step, c)
+            _prev_step(step, c)
+        flow.on_step = on_step      # StageFlow 每走完一个阶段（或 self.checkpoint）自动调用，存进度
         started = time.time()
+        if ctx is None and hasattr(flow, "checkpoint"):
+            ctx = {}                # 交给流程的就是这一个字典：阶段中途失败时，已经记下的编号也能存进进度
+            last["ctx"] = ctx
         try:
             if a.reuse and hasattr(flow, "obtain"):
                 ctx = flow.obtain(a.stage, shared=True)
             else:
                 ctx = flow.reach(a.stage, ctx=ctx) if "ctx" in inspect.signature(flow.reach).parameters else flow.reach(a.stage)
         except Exception as e:
+            if isinstance(last["ctx"], dict) and last["ctx"]:
+                save(f"{last['done'] or '（还没走完任何阶段）'}，下一阶段中途失败", last["ctx"])   # 失败阶段里已记下的编号也存下来
             print(f"\n✘ 造数在途中失败：{type(e).__name__}: {str(e)[:500]}")
             print(f"  已完成的进度在 {sf.relative_to(ROOT)}，修好后加 --resume 接着走；现场证据见 .runtime/failures/probe_*")
             return 1

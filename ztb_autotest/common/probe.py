@@ -37,10 +37,16 @@ def open_page(env_name="local", role="agent", mode=None):
     session = get_session(env_name, role) if get_session else None
 
     with sync_playwright() as p:
+        browser = None
         if session:
-            browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{session['port']}")
+            try:
+                browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{session['port']}", timeout=15000)
+            except Exception as e:  # noqa: BLE001  常驻浏览器失联：不排查，改用临时浏览器
+                print(f"[探针] 连不上常驻浏览器（{type(e).__name__}），改用临时浏览器")
+        if browser is not None:
             page = evidence.watch(browser.contexts[0].new_page())
             try:
+                _ensure_login(page, env_name, role)
                 yield from _run(page, evidence)
             finally:
                 if not page.is_closed():
@@ -107,6 +113,19 @@ def _login(browser, env_name, role):
     auth.parent.mkdir(parents=True, exist_ok=True)
     ctx.storage_state(path=str(auth))
     return ctx, page
+
+
+def _ensure_login(page, env_name, role):
+    """常驻浏览器的新标签：打开首页，落在登录页（登录过期、服务重启过）就在这个标签里重新登录，不用重启浏览器。"""
+    from common.config import get_env, load_project, require
+    env = get_env(load_project(), env_name)
+    base_url = require(env, "trade.base_url" if env.get("trade") else "portal.base_url")
+    _open(page, base_url)
+    if _on_login_page(page):
+        print("[探针] 常驻浏览器的登录已过期，自动重新登录")
+        from pages.login_page import LoginPage
+        account = require(env, f"accounts.{role}")
+        LoginPage(page, env).login(base_url, account["username"], account["password"])
 
 
 def _open(page, url, tries=3, wait_s=10):

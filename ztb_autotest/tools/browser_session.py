@@ -132,13 +132,25 @@ def set_window(page, state):
         return False
 
 
-def start(env_name, role, mode):
+UNAVAILABLE = "常驻浏览器在这台电脑上起不来（远程调试端口不通，常见原因是安全软件拦截）。不影响工作：" \
+              "探针（common.probe）和造数会自动改用临时浏览器 + 登录缓存，直接继续，不要排查浏览器。"
+
+
+def _unavailable_mark():
+    return PROFILE_DIR / "_unavailable.json"
+
+
+def start(env_name, role, mode, force=False):
     from playwright.sync_api import sync_playwright
 
     from common.config import get_env, load_project, require
     existing = get_session(env_name, role)
     if existing:
-        print(f"会话已在运行：{env_name}_{role}（端口 {existing['port']}）。要重启先 stop。")
+        print(f"会话已在运行：{env_name}_{role}（端口 {existing['port']}）。登录过期不用重启：探针打开页面时会自动重新登录。")
+        return 0
+    mark = _unavailable_mark()
+    if not force and mark.exists() and time.time() - mark.stat().st_mtime < 24 * 3600:
+        print(f"[跳过] {UNAVAILABLE}（{time.strftime('%m-%d %H:%M', time.localtime(mark.stat().st_mtime))} 试过；要再试加 --force）")
         return 0
     env = get_env(load_project(), env_name)
     base_url = require(env, "trade.base_url" if env.get("trade") else "portal.base_url")
@@ -158,14 +170,16 @@ def start(env_name, role, mode):
             args.append("--start-minimized")
         args.append("about:blank")
         pid = _spawn(args)
-        for _ in range(60):
-            if alive(port):
-                break
+        deadline = time.time() + 30
+        while time.time() < deadline and not alive(port):
             time.sleep(0.5)
-        else:
+        if not alive(port):
             _kill(pid)
-            print("浏览器没有启动起来（远程调试端口不通）。")
-            return 1
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(json.dumps({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "port": port, "exe": str(exe)},
+                                       ensure_ascii=False), encoding="utf-8")
+            print(f"[跳过] {UNAVAILABLE}")
+            return 0
         browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
         ctx = browser.contexts[0]
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -181,6 +195,8 @@ def start(env_name, role, mode):
         if mode == "minimized":
             set_window(page, "minimized")
         browser.close()   # 只断开连接，浏览器进程继续运行
+    if mark.exists():
+        mark.unlink()
     data = load_sessions()
     data[f"{env_name}_{role}"] = {"port": port, "pid": pid, "env": env_name, "role": role, "mode": mode,
                                   "home": home, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
@@ -249,9 +265,10 @@ def main():
     ap.add_argument("--env", default=os.getenv("ZTB_ENV", "local"))
     ap.add_argument("--role", default="agent")
     ap.add_argument("--mode", default=os.getenv("ZTB_BROWSER_MODE", "minimized"), choices=["minimized", "normal", "headless"])
+    ap.add_argument("--force", action="store_true", help="上次起不来（24 小时内）也再试一次")
     a = ap.parse_args()
     if a.action == "start":
-        return start(a.env, a.role, a.mode)
+        return start(a.env, a.role, a.mode, a.force)
     if a.action == "stop":
         explicit = "--env" in sys.argv or "--role" in sys.argv
         return stop(a.env, a.role) if explicit else stop()

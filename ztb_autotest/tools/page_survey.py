@@ -206,7 +206,7 @@ def main():
             if (page.url or "").startswith("about:"):
                 probe._open(page, base_url)
             if probe._on_login_page(page):
-                print("[摸页面] 落在登录页：常驻浏览器的登录已失效，先 ztb tools/browser_session.py stop 再 start")
+                print("[摸页面] 落在登录页且自动登录没成功：检查这个环境的账号配置（ztb tools/preflight.py --env <环境>），不要重启浏览器")
                 return 1
             page.wait_for_timeout(3000)
             n = 0
