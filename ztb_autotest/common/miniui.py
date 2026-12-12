@@ -884,4 +884,61 @@ def add_handler(page, detail_url, user_guid, user_name, timeout=40):
     raise PageRejected(f"点「确定」后 {timeout} 秒内处理人里没有 {user_name}：{handlers()}")
 
 
+def wait_human(page, prompt, done=None, timeout=600, poll=2):
+    """需要人来做的一步（滑块/拼图验证码、短信验证码、U 盾等）：把浏览器窗口弹到前台，等人做完再继续。
+
+        miniui.wait_human(page, "请在弹出的浏览器里完成拼图验证码",
+                          done="() => !document.querySelector('.verify-box')")   # 做完的判断，JS 在各 frame 里试
+
+    done 可以是 JS 表达式字符串（任一 frame 里返回真就算完成）或 callable(page)->bool；不给时等页面地址变化。
+    人也可以在对话里说「完成」，由 AI 创建 .runtime/human/done 文件（脚本要放后台跑才能这样做）。
+    无界面浏览器里人看不到页面：直接报错，提示用 ZTB_BROWSER_MODE=normal 重跑。
+    这类脚本会阻塞到人做完，执行时把命令超时设长（如 10 分钟）。"""
+    from pathlib import Path
+    try:
+        ua = page.evaluate("() => navigator.userAgent") or ""
+    except Exception:  # noqa: BLE001
+        ua = ""
+    if "Headless" in ua:
+        raise PageRejected("需要人工的这一步要在有窗口的浏览器里做：设置环境变量 ZTB_BROWSER_MODE=normal 后重跑这个脚本"
+                           "（或 ztb tools/browser_session.py start --mode normal）")
+    try:
+        cdp = page.context.new_cdp_session(page)
+        win = cdp.send("Browser.getWindowForTarget")
+        cdp.send("Browser.setWindowBounds", {"windowId": win["windowId"], "bounds": {"windowState": "normal"}})
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        page.bring_to_front()
+    except Exception:  # noqa: BLE001
+        pass
+    flag = Path(__file__).resolve().parent.parent / ".runtime" / "human" / "done"
+    flag.parent.mkdir(parents=True, exist_ok=True)
+    if flag.exists():
+        flag.unlink()
+    start_url = page.url
+    print(f"[需要人工] {prompt}\n           浏览器窗口已弹到前台，做完后脚本自动继续（最多等 {timeout} 秒）。", flush=True)
+
+    def finished():
+        if flag.exists():
+            return True
+        if callable(done):
+            return bool(done(page))
+        if isinstance(done, str):
+            return any(try_eval(fr, done, default=False, timeout=3000) for fr in page.frames if not fr.is_detached())
+        return page.url != start_url
+
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            if finished():
+                if flag.exists():
+                    flag.unlink()
+                print(f"[需要人工] 已完成（用时 {int(time.time() - t0)} 秒），继续", flush=True)
+                return int(time.time() - t0)
+        except Exception:  # noqa: BLE001  人操作时页面跳转，判断偶尔失败，下一轮再试
+            pass
+        sleep(page, poll)
+    raise PageRejected(f"等人工操作超时（{timeout} 秒）：{prompt}")
+
 _validate = validate

@@ -96,6 +96,15 @@ def check_config(env_name, req):
     return False
 
 
+def check_shadowed():
+    """.env 里的变量被系统环境变量盖住时提醒（只报变量名）：一次试点里系统变量 ZTB_DB_PWD 的旧值盖住了 .env，查了很久。"""
+    from common import config
+    config.load_dotenv()
+    if config.SHADOWED:
+        record(False, "系统环境变量盖住了 .env", "、".join(config.SHADOWED),
+               "这些变量在系统环境变量里另有一个值，程序用的是系统里的那个。删掉系统环境变量里的这几个（或改成和 .env 一致），重开命令行窗口")
+
+
 def check_service(env):
     print("2. 被测服务")
     from common.config import is_missing, lookup
@@ -416,6 +425,7 @@ def main():
     else:
         env = get_env(project, a.env)
         check_config(a.env, a.req)
+        check_shadowed()
         check_service(env)
         check_db(env)
         check_browser()

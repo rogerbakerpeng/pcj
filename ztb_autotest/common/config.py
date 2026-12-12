@@ -27,6 +27,9 @@ DEP_MODES = ("mock", "real", "manual", "none")
 _VAR = re.compile(r"\$\{(\w+)\}")
 
 
+SHADOWED = []   # .env 里写了、但被系统环境变量里的不同值盖住的变量名（只记名字，不记值）
+
+
 def load_dotenv(path=None):
     """读取根目录 .env 到环境变量（已存在的环境变量不覆盖）。只由人维护，AI 不读取、不输出其内容。"""
     f = Path(path) if path else BASE_DIR / ".env"
@@ -42,6 +45,8 @@ def load_dotenv(path=None):
         if key and key not in os.environ:
             os.environ[key] = value
             n += 1
+        elif key and os.environ.get(key) != value and key not in SHADOWED:
+            SHADOWED.append(key)
     return n
 
 
